@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   X,
   PhoneCall,
@@ -20,6 +20,7 @@ import {
   ArchiveRestore,
   Landmark,
   Calendar,
+  FolderInput,
 } from 'lucide-react';
 import {
   CallHistoryEntry,
@@ -32,6 +33,7 @@ import {
 import { translations } from '../i18n/translations';
 import { formatReminderLabel } from './ReminderSheetModal';
 import { buildDailyBalanceLedger } from '../utils/dailyBalanceAggregation';
+import { registerModalBackHandler } from '../utils/modalBackHistory';
 
 interface CustomerDetailModalProps {
   customer: Customer | null;
@@ -45,6 +47,7 @@ interface CustomerDetailModalProps {
   onCall: (customer: Customer) => void;
   onOpenReminder: (customer: Customer) => void;
   onToggleArchive: (customerId: string) => void;
+  onToggleSecondaryList?: (customerId: string) => void;
   onAddCallLog: (customerId: string, outcome: CallOutcome, note: string) => void;
   onDeleteCallLog: (customerId: string, logId: string) => void;
   dailyBalanceEntries?: DailyBalanceEntry[];
@@ -175,6 +178,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   onCall,
   onOpenReminder,
   onToggleArchive,
+  onToggleSecondaryList,
   onAddCallLog,
   onDeleteCallLog,
   dailyBalanceEntries = [],
@@ -201,9 +205,36 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const quickNoteInputRef = useRef<HTMLInputElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const debounceSaveRef = useRef<number | null>(null);
+  const lastSelfSavedUpdatedAtRef = useRef<string>('');
+  const isClosingRef = useRef<boolean>(false);
+
+  const latestRef = useRef({
+    customer,
+    draftName,
+    draftAccount,
+    draftAddress,
+    draftMobile,
+    draftNotes,
+    confirmingDelete,
+    onUpdateCustomer,
+    onClose,
+  });
+  latestRef.current = {
+    customer,
+    draftName,
+    draftAccount,
+    draftAddress,
+    draftMobile,
+    draftNotes,
+    confirmingDelete,
+    onUpdateCustomer,
+    onClose,
+  };
 
   useEffect(() => {
     if (isOpen && customer) {
+      isClosingRef.current = false;
       setConfirmingDelete(false);
       setIsMenuOpen(false);
       setIsFindOpen(false);
@@ -232,7 +263,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   }, [isMenuOpen]);
 
   useEffect(() => {
-    if (customer) {
+    if (customer && customer.updatedAt !== lastSelfSavedUpdatedAtRef.current) {
       setDraftName(customer.name || '');
       setDraftAccount(customer.accountNumber || '');
       setDraftAddress(customer.address || '');
@@ -245,7 +276,124 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
     customer?.address,
     customer?.mobile,
     customer?.notes,
+    customer?.updatedAt,
   ]);
+
+  const flushDraftSave = useCallback(() => {
+    const cur = latestRef.current;
+    if (!cur.customer) return;
+    const changed =
+      cur.draftName.trim() !== (cur.customer.name || '').trim() ||
+      cur.draftAccount.trim() !== (cur.customer.accountNumber || '').trim() ||
+      cur.draftAddress.trim() !== (cur.customer.address || '').trim() ||
+      cur.draftMobile.trim() !== (cur.customer.mobile || '').trim() ||
+      cur.draftNotes !== (cur.customer.notes || '');
+    if (!changed) return;
+
+    const cleanAcc = cur.draftAccount.trim().slice(0, 64);
+    const cleanName =
+      cur.draftName.trim().slice(0, 120) ||
+      (cleanAcc ? `ID-${cleanAcc}` : cur.customer.name);
+    const nextUpdatedAt = new Date().toISOString();
+    lastSelfSavedUpdatedAtRef.current = nextUpdatedAt;
+    cur.onUpdateCustomer({
+      ...cur.customer,
+      name: cleanName,
+      accountNumber: cur.draftAccount.trim().slice(0, 64),
+      address: cur.draftAddress.trim().slice(0, 300),
+      mobile: cur.draftMobile.trim().slice(0, 32),
+      notes: cur.draftNotes.slice(0, 2000),
+      updatedAt: nextUpdatedAt,
+    });
+  }, []);
+
+  const handleDone = useCallback(() => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    if (debounceSaveRef.current) {
+      window.clearTimeout(debounceSaveRef.current);
+      debounceSaveRef.current = null;
+    }
+    flushDraftSave();
+    latestRef.current.onClose();
+  }, [flushDraftSave]);
+
+  // Live debounced automatic save while editing inside CustomerDetailModal
+  useEffect(() => {
+    if (!isOpen || !customer || isClosingRef.current) return;
+    const changed =
+      draftName.trim() !== (customer.name || '').trim() ||
+      draftAccount.trim() !== (customer.accountNumber || '').trim() ||
+      draftAddress.trim() !== (customer.address || '').trim() ||
+      draftMobile.trim() !== (customer.mobile || '').trim() ||
+      draftNotes !== (customer.notes || '');
+    if (!changed) return;
+
+    if (debounceSaveRef.current) {
+      window.clearTimeout(debounceSaveRef.current);
+    }
+    debounceSaveRef.current = window.setTimeout(() => {
+      debounceSaveRef.current = null;
+      flushDraftSave();
+    }, 500);
+
+    return () => {
+      if (debounceSaveRef.current) {
+        window.clearTimeout(debounceSaveRef.current);
+        debounceSaveRef.current = null;
+      }
+    };
+  }, [
+    isOpen,
+    customer,
+    draftName,
+    draftAccount,
+    draftAddress,
+    draftMobile,
+    draftNotes,
+    flushDraftSave,
+  ]);
+
+  // Browser / Android hardware Back button & Escape auto-save
+  useEffect(() => {
+    if (!isOpen || !customer) return;
+
+    const unregisterBack = registerModalBackHandler(() => {
+      if (latestRef.current.confirmingDelete) {
+        setConfirmingDelete(false);
+        return;
+      }
+      handleDone();
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (latestRef.current.confirmingDelete) {
+          setConfirmingDelete(false);
+        } else {
+          handleDone();
+        }
+      }
+    };
+
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        flushDraftSave();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    window.addEventListener('pagehide', handleVisibilityOrHide);
+
+    return () => {
+      unregisterBack();
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      window.removeEventListener('pagehide', handleVisibilityOrHide);
+    };
+  }, [isOpen, customer?.id, handleDone, flushDraftSave]);
 
   const customerDailyGroup = useMemo(() => {
     if (!customer || dailyBalanceEntries.length === 0) return null;
@@ -283,15 +431,19 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   };
 
   const buildUpdatedFromDraft = (overrides?: Partial<Customer>): Customer => {
-    const cleanName = draftName.trim().slice(0, 120) || customer.name;
+    const cleanAcc = draftAccount.trim().slice(0, 64);
+    const cleanName =
+      draftName.trim().slice(0, 120) || (cleanAcc ? `ID-${cleanAcc}` : customer.name);
+    const nextUpdatedAt = new Date().toISOString();
+    lastSelfSavedUpdatedAtRef.current = nextUpdatedAt;
     return {
       ...customer,
       name: cleanName,
       accountNumber: draftAccount.trim().slice(0, 64),
       address: draftAddress.trim().slice(0, 300),
-      mobile: draftMobile.trim().slice(0, 32) || customer.mobile,
+      mobile: draftMobile.trim().slice(0, 32),
       notes: draftNotes.slice(0, 2000),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nextUpdatedAt,
       ...overrides,
     };
   };
@@ -302,13 +454,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
     draftAddress.trim() !== (customer.address || '').trim() ||
     draftMobile.trim() !== (customer.mobile || '').trim() ||
     draftNotes !== (customer.notes || '');
-
-  const handleDone = () => {
-    if (hasTextChanges()) {
-      onUpdateCustomer(buildUpdatedFromDraft());
-    }
-    onClose();
-  };
 
   const handleColorSelect = (nextColor: ColorNoteColor) => {
     if (nextColor === customer.color && !hasTextChanges()) return;
@@ -334,7 +479,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
     setIsMenuOpen(false);
     const lines = [
       `${draftName.trim() || customer.name}${
-        draftAccount.trim() ? ` (A/C-${draftAccount.trim()})` : ''
+        draftAccount.trim() ? ` (ID-${draftAccount.trim()})` : ''
       }`,
       draftAddress.trim() ? draftAddress.trim() : null,
       draftMobile.trim() ? `M-no-${draftMobile.trim()}` : null,
@@ -480,7 +625,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                onEdit(customer);
+                onEdit(hasTextChanges() ? buildUpdatedFromDraft() : customer);
                 onClose();
               }}
               className="p-2 rounded-full text-slate-950 hover:bg-black/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
@@ -505,25 +650,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
             {isMenuOpen && (
               <div className="absolute top-12 right-3 z-30 w-56 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 text-slate-900">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false);
-                    setViewMode((m) => (m === 'history' ? 'note' : 'history'));
-                  }}
-                  className="w-full px-4 py-2.5 text-left text-sm font-bold text-slate-800 hover:bg-slate-100 flex items-center gap-3.5 transition-colors"
-                >
-                  <Landmark className="w-4 h-4 text-slate-600 shrink-0" />
-                  <span>
-                    {viewMode === 'history'
-                      ? language === 'te'
-                        ? 'కస్టమర్ నోట్'
-                        : 'Customer Note'
-                      : `${t.transactionHistoryTitle} (${
-                          customerDailyGroup ? customerDailyGroup.billCount : 0
-                        })`}
-                  </span>
-                </button>
 
                 <button
                   type="button"
@@ -599,6 +725,29 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     {customer.isArchived ? t.unarchiveCustomer : t.archiveCustomer}
                   </span>
                 </button>
+
+                {onToggleSecondaryList && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onToggleSecondaryList(customer.id);
+                      onClose();
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm font-bold text-slate-800 hover:bg-slate-100 flex items-center gap-3.5 transition-colors"
+                  >
+                    <FolderInput className="w-4 h-4 text-sky-600 shrink-0" />
+                    <span>
+                      {customer.isSecondaryList
+                        ? language === 'te'
+                          ? 'ప్రధాన లిస్ట్‌కు మార్చండి'
+                          : 'Move to Main List'
+                        : language === 'te'
+                        ? 'ఆర్కైవ్ ప్రత్యేక లిస్ట్‌కు మార్చండి'
+                        : 'Move to Archive List 2'}
+                    </span>
+                  </button>
+                )}
 
                 <div className="my-1 border-t border-slate-100" />
 
@@ -689,24 +838,26 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
           {viewMode === 'note' ? (
             <div className="px-5 pt-0.5 pb-5">
-              {/* Row 1: Customer Name Left + A/C-Number Right */}
+              {/* Row 1: Customer Name Left + ID-Number Right */}
               <div className="flex items-center justify-between gap-2 min-h-[36px]">
                 <input
                   type="text"
                   maxLength={120}
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
+                  onBlur={flushDraftSave}
                   placeholder={language === 'te' ? 'పేరు...' : 'Title'}
                   className="flex-1 min-w-0 bg-transparent text-slate-950 placeholder:text-slate-400 font-extrabold text-[19px] leading-[36px] focus:outline-hidden"
                 />
 
                 <div className="flex items-center shrink-0 text-[18px] font-black font-mono bg-white text-black px-2.5 py-0.5 rounded-lg border border-black/20 shadow-2xs leading-[28px]">
-                  <span>A/C-</span>
+                  <span>ID-</span>
                   <input
                     type="text"
                     maxLength={64}
                     value={draftAccount}
                     onChange={(e) => setDraftAccount(e.target.value)}
+                    onBlur={flushDraftSave}
                     placeholder="—"
                     className="w-16 bg-transparent text-black placeholder:text-slate-400 font-black font-mono text-[18px] leading-[28px] focus:outline-hidden text-left"
                   />
@@ -720,6 +871,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   maxLength={300}
                   value={draftAddress}
                   onChange={(e) => setDraftAddress(e.target.value)}
+                  onBlur={flushDraftSave}
                   placeholder={language === 'te' ? 'చిరునామా / ఊరు...' : 'Address / Town...'}
                   className="w-full bg-transparent text-slate-900 placeholder:text-slate-400 text-[15px] leading-[36px] font-bold focus:outline-hidden"
                 />
@@ -734,19 +886,24 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     maxLength={32}
                     value={draftMobile}
                     onChange={(e) => setDraftMobile(e.target.value)}
-                    placeholder="9848012345"
+                    onBlur={flushDraftSave}
+                    placeholder={
+                      language === 'te' ? '9848012345 (ఐచ్ఛికం)' : '9848012345 (Optional)'
+                    }
                     className="flex-1 min-w-0 bg-transparent text-slate-950 placeholder:text-slate-400 font-mono font-bold text-[15px] leading-[36px] focus:outline-hidden"
                   />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleCallAndSwitchToLogs}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-xs active:scale-95 transition-all shrink-0"
-                >
-                  <PhoneCall className="w-3 h-3" />
-                  <span>{t.callNow}</span>
-                </button>
+                {draftMobile.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleCallAndSwitchToLogs}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-xs active:scale-95 transition-all shrink-0"
+                  >
+                    <PhoneCall className="w-3 h-3" />
+                    <span>{t.callNow}</span>
+                  </button>
+                )}
               </div>
 
               {/* Scheduled Follow-Up Strip */}
@@ -767,50 +924,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     </span>
                   )}
                 </div>
-              )}
-
-              {/* Combined Daily Balance Summary Bar (tap to view Transaction History) */}
-              {customerDailyGroup && customerDailyGroup.billCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setViewMode('history')}
-                  className="w-full my-2 px-3 py-2 rounded-xl bg-white/90 hover:bg-white border border-black/15 flex items-center justify-between gap-2 text-left transition-colors shadow-2xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[10px] font-black uppercase text-slate-600">
-                      <Landmark className="w-3 h-3 text-[#0F274D] shrink-0" />
-                      <span>
-                        {isTe
-                          ? `బ్యాలెన్స్ (${customerDailyGroup.billCount} బిల్లులు)`
-                          : `Balance (${customerDailyGroup.billCount} ${
-                              customerDailyGroup.billCount === 1 ? 'Bill' : 'Bills'
-                            })`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px] font-mono font-bold mt-0.5">
-                      <span className="text-emerald-700">
-                        +₹{formatMoney(customerDailyGroup.totalCredit)}
-                      </span>
-                      <span className="text-rose-600">
-                        -₹{formatMoney(customerDailyGroup.totalDebit)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span
-                      className={`font-mono font-black text-sm ${
-                        customerDailyGroup.totalBalance < 0
-                          ? 'text-rose-700'
-                          : 'text-[#0F274D]'
-                      }`}
-                    >
-                      {formatSignedMoney(customerDailyGroup.totalBalance)}
-                    </span>
-                    <span className="block text-[10px] font-extrabold text-sky-700">
-                      {isTe ? 'హిస్టరీ చూడండి →' : 'View History →'}
-                    </span>
-                  </div>
-                </button>
               )}
 
               {/* Customer Notes Ruled Textarea */}

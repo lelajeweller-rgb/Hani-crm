@@ -17,10 +17,12 @@ import { HighlightText } from './HighlightText';
 import { EmptyState } from './EmptyState';
 import { SearchCustomerPreview } from './SearchCustomerPreview';
 import { SyncStatus, SyncStatusBadge } from './SyncStatusBadge';
+import { DailyIdBatchInfo } from '../services/storage';
 
 interface TodayCallsViewProps {
   todayKey: string;
   todayCustomers: Customer[];
+  batchInfo?: DailyIdBatchInfo | null;
   language: Language;
   syncStatus?: SyncStatus;
   onCallCustomer: (customer: Customer) => void;
@@ -34,6 +36,7 @@ interface TodayCallsViewProps {
 export const TodayCallsView: React.FC<TodayCallsViewProps> = ({
   todayKey,
   todayCustomers,
+  batchInfo,
   language,
   syncStatus = 'idle',
   onCallCustomer,
@@ -86,17 +89,23 @@ export const TodayCallsView: React.FC<TodayCallsViewProps> = ({
       });
   }, [todayCustomers, searchQuery]);
 
-  const listTitle =
-    language === 'te'
-      ? t.todayCallListTitle
-      : t.todayCallListTitle;
+  const listTitle = batchInfo
+    ? language === 'te'
+      ? `ఈరోజు కాల్ లిస్ట్ (ID ${batchInfo.startId}–${batchInfo.endId})`
+      : `Today's Call List (ID ${batchInfo.startId}–${batchInfo.endId})`
+    : t.todayCallListTitle;
 
-  const listSubtitle =
-    language === 'te'
-      ? t.dailyTargetSubtitle
-      : t.dailyTargetSubtitle;
+  const listSubtitle = batchInfo
+    ? language === 'te'
+      ? `ID-${batchInfo.startId} నుండి ID-${batchInfo.endId} (${batchInfo.inRangeCount} మంది) + ఈరోజు రిమైండర్లు`
+      : `ID-${batchInfo.startId} to ID-${batchInfo.endId} (${batchInfo.inRangeCount} members) + Today's reminders`
+    : t.dailyTargetSubtitle;
 
-  const loadNextLabel = t.refreshNext20;
+  const loadNextLabel = batchInfo
+    ? language === 'te'
+      ? `తర్వాత: ID ${batchInfo.nextStartId}–${batchInfo.nextEndId}`
+      : `Next: ID ${batchInfo.nextStartId}–${batchInfo.nextEndId}`
+    : t.refreshNext20;
 
   return (
     <div className="pb-28 space-y-3">
@@ -155,8 +164,8 @@ export const TodayCallsView: React.FC<TodayCallsViewProps> = ({
               className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-bold text-xs transition-colors min-h-[38px]"
               title={loadNextLabel}
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{loadNextLabel}</span>
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              <span>{loadNextLabel}</span>
             </button>
           </div>
         </div>
@@ -233,7 +242,7 @@ export const TodayCallsView: React.FC<TodayCallsViewProps> = ({
 
                   {c.accountNumber && (
                     <span className="font-mono text-xs sm:text-sm font-extrabold text-amber-950 shrink-0 tabular-nums">
-                      {t.accountNoShort}:{' '}
+                      ID-
                       <HighlightText text={c.accountNumber} query={searchQuery} />
                     </span>
                   )}
@@ -242,17 +251,19 @@ export const TodayCallsView: React.FC<TodayCallsViewProps> = ({
                 {/* Row 2: Mobile/Address/Reminder on Left + Done / Bell / Call on Right */}
                 <div className="flex items-end justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 text-xs text-slate-900 font-bold truncate">
-                      <span className="font-mono font-bold text-slate-950 tabular-nums">
-                        <HighlightText text={c.mobile} query={searchQuery} isPhone />
-                      </span>
-                      {c.address && (
-                        <>
-                          <span aria-hidden="true">·</span>
+                    {(c.mobile || c.address) && (
+                      <div className="flex items-center gap-2 text-xs text-slate-900 font-bold truncate">
+                        {c.mobile && (
+                          <span className="font-mono font-bold text-slate-950 tabular-nums">
+                            <HighlightText text={c.mobile} query={searchQuery} isPhone />
+                          </span>
+                        )}
+                        {c.mobile && c.address && <span aria-hidden="true">·</span>}
+                        {c.address && (
                           <span className="truncate font-bold text-slate-800">{c.address}</span>
-                        </>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )}
 
                     {c.reminderAt && (
                       <div
@@ -316,17 +327,19 @@ export const TodayCallsView: React.FC<TodayCallsViewProps> = ({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCallCustomer(c);
-                      }}
-                      className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs active:scale-95 min-h-[38px] min-w-[38px] flex items-center justify-center"
-                      title={`${t.callNow}: ${c.mobile}`}
-                    >
-                      <PhoneCall className="w-4 h-4" />
-                    </button>
+                    {c.mobile?.trim() && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCallCustomer(c);
+                        }}
+                        className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs active:scale-95 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                        title={`${t.callNow}: ${c.mobile}`}
+                      >
+                        <PhoneCall className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

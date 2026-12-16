@@ -16,9 +16,15 @@ import {
   DailyBalanceEntry,
   FullDatabaseBackup,
 } from './types';
-import { StorageService, getTodayDateKey, INITIAL_CUSTOMERS } from './services/storage';
+import {
+  StorageService,
+  getTodayDateKey,
+  INITIAL_CUSTOMERS,
+  isDueOrTodayReminder,
+} from './services/storage';
 import { translations } from './i18n/translations';
 import { CustomersView, CustomerSearchScope } from './components/CustomersView';
+import { TodayCallsView } from './components/TodayCallsView';
 import { DashboardView } from './components/DashboardView';
 import { CalendarView } from './components/CalendarView';
 import { SettingsView } from './components/SettingsView';
@@ -31,6 +37,7 @@ import { SyncStatus } from './components/SyncStatusBadge';
 import { FirebaseProvider, useFirebaseAuth } from './components/FirebaseProvider';
 import {
   getNotificationPermissionStatus,
+  hasAndroidNotificationBridge,
   isRunningInIframe,
   markReminderNotifiedInBackground,
   NotificationPermState,
@@ -135,6 +142,7 @@ function CRMWorkspace() {
     try {
       const saved = localStorage.getItem('hani_crm_sort_option');
       if (
+        saved === 'id_serial' ||
         saved === 'newest' ||
         saved === 'oldest' ||
         saved === 'alphabetical' ||
@@ -171,6 +179,8 @@ function CRMWorkspace() {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [defaultReminderAt, setDefaultReminderAt] = useState<string | null>(null);
+  const [archiveSubTab, setArchiveSubTab] = useState<'archived' | 'secondary'>('archived');
+  const [formDefaultSecondaryList, setFormDefaultSecondaryList] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [detailInitialMode, setDetailInitialMode] = useState<'note' | 'calls'>('note');
   const [reminderTargetCustomer, setReminderTargetCustomer] = useState<Customer | null>(null);
@@ -361,6 +371,7 @@ function CRMWorkspace() {
     const startSync = async () => {
       setSyncStatus('syncing');
       setCloudSyncError(null);
+      let migrationFailed = false;
       try {
         await migrateLocalDataToCloudIfEmpty(
           user.uid,
@@ -378,6 +389,7 @@ function CRMWorkspace() {
           dailyBalanceEntriesRef.current
         );
       } catch (err) {
+        migrationFailed = true;
         if (!cancelled) {
           handleListenerError(err);
         }
@@ -389,6 +401,13 @@ function CRMWorkspace() {
         user.uid,
         (cloudCustomers) => {
           if (cancelled) return;
+          if (
+            migrationFailed &&
+            cloudCustomers.length === 0 &&
+            customersRef.current.length > 0
+          ) {
+            return;
+          }
           knownCloudCustomerIdsRef.current = new Set(
             cloudCustomers.map((c) => c.id)
           );
@@ -456,9 +475,20 @@ function CRMWorkspace() {
         todayKey,
         (cloudIds) => {
           if (cancelled || !cloudIds) return;
-          lastCloudQueueSigRef.current = `${todayKey}:${cloudIds.join(',')}`;
-          setDailyQueueIds(cloudIds);
-          StorageService.saveDailyQueue({ date: todayKey, customerIds: cloudIds });
+          const adopted = StorageService.syncBatchFromCloudIds(
+            cloudIds,
+            customersRef.current,
+            todayKey
+          );
+          if (adopted) {
+            const refreshed = StorageService.getOrInitDailyQueue(
+              customersRef.current,
+              todayKey,
+              settingsRef.current.dailyCallGoal
+            );
+            lastCloudQueueSigRef.current = `${todayKey}:${refreshed.join(',')}`;
+            setDailyQueueIds(refreshed);
+          }
         },
         handleListenerError
       );
@@ -599,10 +629,35 @@ function CRMWorkspace() {
 
   const todayCallCustomers = useMemo(() => {
     const map = new Map(customers.map((c) => [c.id, c]));
-    return dailyQueueIds
-      .map((id) => map.get(id))
-      .filter((c): c is Customer => Boolean(c && !c.isArchived));
-  }, [customers, dailyQueueIds]);
+    const seen = new Set<string>();
+    const queued: Customer[] = [];
+    for (const id of dailyQueueIds) {
+      const c = map.get(id);
+      if (c && !c.isArchived && !c.isSecondaryList && !seen.has(c.id)) {
+        seen.add(c.id);
+        queued.push(c);
+      }
+    }
+    const extraDue = customers
+      .filter(
+        (c) =>
+          !c.isArchived &&
+          !c.isSecondaryList &&
+          !seen.has(c.id) &&
+          isDueOrTodayReminder(c.reminderAt, todayKey)
+      )
+      .sort(
+        (a, b) =>
+          new Date(a.reminderAt || 0).getTime() -
+          new Date(b.reminderAt || 0).getTime()
+      );
+    return [...extraDue, ...queued];
+  }, [customers, dailyQueueIds, todayKey]);
+
+  const todayBatchInfo = useMemo(
+    () => StorageService.getDailyIdBatchInfo(customers, todayKey),
+    [customers, dailyQueueIds, todayKey]
+  );
 
   const todayCalledCount = useMemo(
     () => todayCallCustomers.filter((c) => c.lastCalledDate === todayKey).length,
@@ -649,7 +704,7 @@ function CRMWorkspace() {
       // Ring for reminders becoming due during this session (or within last 12 hours if un-dismissed)
       if (!isNaN(ts) && ts >= mountTimeRef.current - 12 * 60 * 60 * 1000) {
         newestTriggered = newestTriggered || c;
-        const accPart = c.accountNumber ? ` (A/C-${c.accountNumber})` : '';
+        const accPart = c.accountNumber ? ` (ID-${c.accountNumber})` : '';
         const notifTitle = `💬 ${c.name}${accPart}`;
         const defaultMsg =
           language === 'te'
@@ -685,7 +740,7 @@ function CRMWorkspace() {
   }, [dueCustomers, settings.soundEnabled, language, t.accountNoShort]);
 
   const activeCount = useMemo(
-    () => customers.filter((c) => !c.isArchived).length,
+    () => customers.filter((c) => !c.isArchived && !c.isSecondaryList).length,
     [customers]
   );
 
@@ -695,7 +750,12 @@ function CRMWorkspace() {
   );
 
   const archivedCount = useMemo(
-    () => customers.filter((c) => Boolean(c.isArchived)).length,
+    () =>
+      customers.filter(
+        (c) =>
+          (Boolean(c.isArchived) && !c.isSecondaryList) ||
+          (Boolean(c.isSecondaryList) && !c.isArchived)
+      ).length,
     [customers]
   );
 
@@ -705,11 +765,13 @@ function CRMWorkspace() {
   );
 
   const handleSaveCustomer = (customer: Customer) => {
-    const exists = customers.some((c) => c.id === customer.id);
+    const currentList = customersRef.current;
+    const exists = currentList.some((c) => c.id === customer.id);
     const updated = exists
-      ? customers.map((c) => (c.id === customer.id ? customer : c))
-      : [customer, ...customers];
+      ? currentList.map((c) => (c.id === customer.id ? customer : c))
+      : [customer, ...currentList];
 
+    customersRef.current = updated;
     setCustomers(updated);
     StorageService.saveCustomers(updated);
 
@@ -771,6 +833,21 @@ function CRMWorkspace() {
     if (isPreview) {
       setActiveAlarmCustomerId(null);
       setTestAlarmPreviewCustomer(c);
+      const accPart = c.accountNumber ? ` (ID-${c.accountNumber})` : '';
+      const notifTitle = `💬 ${c.name}${accPart}`;
+      const notifBody = [c.mobile ? `📞 ${c.mobile}` : '', c.reminderNote || '']
+        .filter(Boolean)
+        .join(' — ');
+      void triggerReminderSystemNotification(
+        notifTitle,
+        notifBody,
+        `preview_${Date.now()}`,
+        {
+          customerId: c.id,
+          mobile: c.mobile,
+          language,
+        }
+      );
     } else {
       setTestAlarmPreviewCustomer(null);
       setActiveAlarmCustomerId(c.id);
@@ -788,7 +865,7 @@ function CRMWorkspace() {
       handleTriggerAlarmForCustomer(dueCustomers[0], false);
       return;
     }
-    const sample = customers.find((c) => !c.isArchived);
+    const sample = customers.find((c) => !c.isArchived && !c.isSecondaryList);
     const previewCustomer: Customer = {
       id: '__test_alarm__',
       name: sample ? sample.name : language === 'te' ? 'టెస్ట్ కస్టమర్' : 'Sample Customer',
@@ -842,17 +919,11 @@ function CRMWorkspace() {
 
   const handleRefreshNextBatch = () => {
     const goal = settings.dailyCallGoal;
-    const nextIds = StorageService.buildSmartDailyQueue(
+    const finalIds = StorageService.advanceToNextDailyIdBatch(
       customers,
       todayKey,
-      goal,
-      true
+      goal
     );
-    const finalIds =
-      nextIds.length > 0
-        ? nextIds
-        : StorageService.buildSmartDailyQueue(customers, todayKey, goal, false);
-    StorageService.saveDailyQueue({ date: todayKey, customerIds: finalIds });
     setDailyQueueIds(finalIds);
 
     if (user?.uid) {
@@ -874,6 +945,7 @@ function CRMWorkspace() {
             ...c,
             isArchived: nextArchived,
             archivedAt: nextArchived ? new Date().toISOString() : null,
+            ...(nextArchived ? { isSecondaryList: false } : {}),
             updatedAt: new Date().toISOString(),
           }
         : c
@@ -901,6 +973,38 @@ function CRMWorkspace() {
       toastTimerRef.current = window.setTimeout(() => {
         setArchiveToast(null);
       }, 4500);
+    }
+  };
+
+  const handleToggleSecondaryList = (customerId: string) => {
+    const target = customers.find((c) => c.id === customerId);
+    if (!target) return;
+    const nextSecondary = !target.isSecondaryList;
+
+    const updated = customers.map((c) =>
+      c.id === customerId
+        ? {
+            ...c,
+            isSecondaryList: nextSecondary,
+            isArchived: false,
+            archivedAt: null,
+            updatedAt: new Date().toISOString(),
+          }
+        : c
+    );
+
+    setCustomers(updated);
+    StorageService.saveCustomers(updated);
+
+    const refreshed = updated.find((c) => c.id === customerId) || null;
+    if (selectedCustomer?.id === customerId) {
+      setSelectedCustomer(refreshed);
+    }
+
+    if (user?.uid && refreshed) {
+      void runCloudWrite(() =>
+        upsertCustomerInCloud(user.uid, refreshed, knownCloudCustomerIdsRef.current)
+      );
     }
   };
 
@@ -1052,6 +1156,9 @@ function CRMWorkspace() {
   };
 
   const handleCallCustomer = (customer: Customer) => {
+    const cleanMobile = (customer.mobile || '').replace(/\D/g, '');
+    if (!cleanMobile) return;
+
     if (customer.lastCalledDate !== todayKey) {
       const updated = customers.map((c) => {
         if (c.id !== customer.id) return c;
@@ -1075,10 +1182,7 @@ function CRMWorkspace() {
       }
     }
 
-    const cleanMobile = customer.mobile.replace(/\D/g, '');
-    if (cleanMobile) {
-      window.location.href = `tel:${cleanMobile}`;
-    }
+    window.location.href = `tel:${cleanMobile}`;
   };
 
   const handleAddCallLog = (
@@ -1419,11 +1523,34 @@ function CRMWorkspace() {
                 onAddNewCustomer={() => {
                   setEditingCustomer(null);
                   setDefaultReminderAt(null);
+                  setFormDefaultSecondaryList(false);
                   setIsFormModalOpen(true);
                 }}
                 onOpenCustomers={() => switchTab('customers')}
-                onOpenTodayCalls={() => switchTab('customers')}
+                onOpenTodayCalls={() => switchTab('today20')}
                 onBackToSettings={() => switchTab('settings')}
+              />
+            ) : activeTab === 'today20' ? (
+              <TodayCallsView
+                todayKey={todayKey}
+                todayCustomers={todayCallCustomers}
+                batchInfo={todayBatchInfo}
+                language={language}
+                syncStatus={syncStatus}
+                onCallCustomer={handleCallCustomer}
+                onToggleCalledToday={handleToggleCalledToday}
+                onOpenReminder={(c) => setReminderTargetCustomer(c)}
+                onSelectCustomer={(c) => {
+                  setDetailInitialMode('note');
+                  setSelectedCustomer(c);
+                }}
+                onRefreshNextBatch={handleRefreshNextBatch}
+                onAddNewCustomer={() => {
+                  setEditingCustomer(null);
+                  setDefaultReminderAt(null);
+                  setFormDefaultSecondaryList(false);
+                  setIsFormModalOpen(true);
+                }}
               />
             ) : activeTab === 'calendar' ? (
               <CalendarView
@@ -1437,6 +1564,7 @@ function CRMWorkspace() {
                 onAddCustomerForDate={(dateIso) => {
                   setEditingCustomer(null);
                   setDefaultReminderAt(dateIso);
+                  setFormDefaultSecondaryList(false);
                   setIsFormModalOpen(true);
                 }}
                 onScheduleCustomerOnDate={(customerId, reminderIso) => {
@@ -1477,7 +1605,7 @@ function CRMWorkspace() {
                 onLoadSampleData={handleLoadSampleData}
                 onClearAllData={handleClearAllData}
                 onNavigateTab={switchTab}
-                onBackToTodayCalls={() => switchTab('customers')}
+                onBackToTodayCalls={() => switchTab('today20')}
                 cloudSyncError={cloudSyncError}
                 onSyncNow={handleManualSyncNow}
               />
@@ -1485,6 +1613,8 @@ function CRMWorkspace() {
               <CustomersView
                 customers={customers}
                 isArchiveView={activeTab === 'archive'}
+                archiveSubTab={archiveSubTab}
+                onArchiveSubTabChange={setArchiveSubTab}
                 language={language}
                 syncStatus={syncStatus}
                 searchQuery={customerSearchQuery}
@@ -1502,11 +1632,15 @@ function CRMWorkspace() {
                 onAddNewCustomer={() => {
                   setEditingCustomer(null);
                   setDefaultReminderAt(null);
+                  setFormDefaultSecondaryList(
+                    activeTab === 'archive' && archiveSubTab === 'secondary'
+                  );
                   setIsFormModalOpen(true);
                 }}
                 onCallCustomer={handleCallCustomer}
                 onTogglePin={handleTogglePin}
                 onToggleArchive={(id) => handleToggleArchive(id)}
+                onToggleSecondaryList={handleToggleSecondaryList}
                 onDeleteCustomer={handleDeleteCustomer}
                 onOpenReminder={(c) => setReminderTargetCustomer(c)}
                 onUpdateCustomer={handleSaveCustomer}
@@ -1522,6 +1656,7 @@ function CRMWorkspace() {
 
       {/* One-Tap Mobile Message Notification Enable Strip when Reminders exist */}
       {!isRunningInIframe() &&
+        !hasAndroidNotificationBridge() &&
         notifPermission === 'default' &&
         !notifBannerDismissed &&
         calendarCount > 0 &&
@@ -1572,7 +1707,7 @@ function CRMWorkspace() {
         >
           <div
             className={`max-w-3xl mx-auto space-y-2 ${
-              activeTab !== 'archive' &&
+              (activeTab !== 'archive' || archiveSubTab === 'secondary') &&
               activeTab !== 'settings' &&
               activeTab !== 'dashboard' &&
               activeTab !== 'ledger' &&
@@ -1659,7 +1794,7 @@ function CRMWorkspace() {
       )}
 
       {/* ColorNote-style Customer Create Button at Bottom-Right (above BottomNav) */}
-      {activeTab !== 'archive' &&
+      {(activeTab !== 'archive' || archiveSubTab === 'secondary') &&
         activeTab !== 'settings' &&
         activeTab !== 'dashboard' && (
           <button
@@ -1667,6 +1802,9 @@ function CRMWorkspace() {
             onClick={() => {
               setEditingCustomer(null);
               setDefaultReminderAt(null);
+              setFormDefaultSecondaryList(
+                activeTab === 'archive' && archiveSubTab === 'secondary'
+              );
               setIsFormModalOpen(true);
             }}
             aria-label={t.addNew}
@@ -1683,6 +1821,13 @@ function CRMWorkspace() {
         activeTab={activeTab}
         onChangeTab={switchTab}
         activeCount={activeCount}
+        todayTotalCount={todayCallCustomers.length}
+        dailyCallGoal={settings.dailyCallGoal}
+        todayRangeText={
+          todayBatchInfo
+            ? `${todayBatchInfo.startId}–${todayBatchInfo.endId}`
+            : null
+        }
         calendarCount={calendarCount}
         archivedCount={archivedCount}
         language={language}
@@ -1694,10 +1839,13 @@ function CRMWorkspace() {
           setIsFormModalOpen(false);
           setEditingCustomer(null);
           setDefaultReminderAt(null);
+          setFormDefaultSecondaryList(false);
         }}
         onSave={handleSaveCustomer}
+        onDeleteDraft={handleDeleteCustomer}
         initialCustomer={editingCustomer}
         defaultReminderAt={defaultReminderAt}
+        defaultIsSecondaryList={formDefaultSecondaryList}
         nextAutoId={nextAutoId}
         language={language}
       />
@@ -1721,6 +1869,7 @@ function CRMWorkspace() {
         onCall={handleCallCustomer}
         onOpenReminder={(c) => setReminderTargetCustomer(c)}
         onToggleArchive={(id) => handleToggleArchive(id)}
+        onToggleSecondaryList={handleToggleSecondaryList}
         onAddCallLog={handleAddCallLog}
         onDeleteCallLog={handleDeleteCallLog}
         dailyBalanceEntries={dailyBalanceEntries}

@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { Customer, DueListItem, Language } from '../types';
+import { downloadFileBlob, DownloadResult } from './fileDownload';
 import { formatCurrencyINR, formatDisplayDate } from './ledgerExport';
 
 export interface DueInterestBreakdown {
@@ -178,17 +179,17 @@ export interface DueExportRow {
   breakdown: DueInterestBreakdown;
 }
 
-export function exportDueListToCsv(
+export async function exportDueListToCsv(
   rows: DueExportRow[],
   asOfDateKey: string,
   language: Language
-): void {
+): Promise<DownloadResult> {
   const isTe = language === 'te';
   const headers = isTe
     ? [
         'క్ర.సం',
         'కస్టమర్ పేరు',
-        'A/c నంబర్',
+        'ID నంబర్',
         'మొబైల్',
         'అసలు మొత్తం (₹)',
         'వడ్డీ రేటు (%)',
@@ -206,7 +207,7 @@ export function exportDueListToCsv(
     : [
         'S.No',
         'Customer Name',
-        'A/c No.',
+        'ID No.',
         'Mobile',
         'Principal (₹)',
         'Rate (%)',
@@ -283,24 +284,16 @@ export function exportDueListToCsv(
     totalsRow.map(escapeCsvCell).join(','),
   ];
 
-  const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `due_interest_list_${asOfDateKey}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  const mimeType = 'text/csv;charset=utf-8;';
+  const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], { type: mimeType });
+  return downloadFileBlob(blob, `due_interest_list_${asOfDateKey}.csv`, mimeType);
 }
 
-export function exportDueListToExcel(
+export async function exportDueListToExcel(
   rows: DueExportRow[],
   asOfDateKey: string,
   language: Language
-): void {
+): Promise<DownloadResult> {
   const isTe = language === 'te';
   const workbook = XLSX.utils.book_new();
 
@@ -309,7 +302,7 @@ export function exportDueListToExcel(
       ? {
           'క్ర.సం': idx + 1,
           'కస్టమర్ పేరు': customer?.name || item.customerName,
-          'A/c నంబర్': customer?.accountNumber || '',
+          'ID నంబర్': customer?.accountNumber || '',
           'మొబైల్': customer?.mobile || '',
           'అసలు మొత్తం (₹)': item.amount,
           'వడ్డీ (%)': `${item.interestRate}% / ${item.ratePeriod === 'monthly' ? 'నెల' : 'సం'}`,
@@ -325,7 +318,7 @@ export function exportDueListToExcel(
       : {
           'S.No': idx + 1,
           'Customer Name': customer?.name || item.customerName,
-          'A/c No.': customer?.accountNumber || '',
+          'ID No.': customer?.accountNumber || '',
           'Mobile': customer?.mobile || '',
           'Principal (₹)': item.amount,
           'Rate': `${item.interestRate}% / ${item.ratePeriod === 'monthly' ? 'mo' : 'yr'}`,
@@ -365,17 +358,10 @@ export function exportDueListToExcel(
   );
 
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `due_interest_list_${asOfDateKey}.xlsx`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  const mimeType =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const blob = new Blob([buffer], { type: mimeType });
+  return downloadFileBlob(blob, `due_interest_list_${asOfDateKey}.xlsx`, mimeType);
 }
 
 export { formatCurrencyINR, formatDisplayDate };

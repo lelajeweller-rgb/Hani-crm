@@ -81,6 +81,7 @@ service cloud.firestore {
           'category',
           'isPinned',
           'isArchived',
+          'isSecondaryList',
           'archivedAt',
           'reminderAt',
           'reminderNote',
@@ -110,6 +111,7 @@ service cloud.firestore {
         isValidCategory(data.category) &&
         data.isPinned is bool &&
         data.isArchived is bool &&
+        (!('isSecondaryList' in data) || data.isSecondaryList is bool) &&
         data.archivedAt is string &&
         data.archivedAt.size() <= 64 &&
         data.reminderAt is string &&
@@ -430,6 +432,7 @@ service cloud.firestore {
               'category',
               'isPinned',
               'isArchived',
+              'isSecondaryList',
               'archivedAt',
               'reminderAt',
               'reminderNote',
@@ -441,6 +444,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['category', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'archivedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isSecondaryList', 'isArchived', 'archivedAt', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['reminderAt', 'reminderNote', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['lastCalledDate', 'calledDates', 'callHistory', 'updatedAt'])
           );

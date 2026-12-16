@@ -332,6 +332,25 @@ export function startAlarmLoop(onAutoStop?: () => void): void {
 
 export type NotificationPermState = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export interface AndroidNotificationBridge {
+  showNotification?: (title: string, message: string) => void;
+}
+
+declare global {
+  interface Window {
+    AndroidAPI?: AndroidNotificationBridge;
+  }
+}
+
+export function hasAndroidNotificationBridge(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return typeof window.AndroidAPI?.showNotification === 'function';
+  } catch {
+    return false;
+  }
+}
+
 export function isRunningInIframe(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -342,6 +361,9 @@ export function isRunningInIframe(): boolean {
 }
 
 export function getNotificationPermissionStatus(): NotificationPermState {
+  if (hasAndroidNotificationBridge()) {
+    return 'granted';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -349,6 +371,9 @@ export function getNotificationPermissionStatus(): NotificationPermState {
 }
 
 export async function requestReminderNotificationPermission(): Promise<NotificationPermState> {
+  if (hasAndroidNotificationBridge()) {
+    return 'granted';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -568,12 +593,31 @@ export async function triggerReminderSystemNotification(
     language?: Language;
   }
 ): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (typeof window === 'undefined') return false;
+
+  const safeTitle = String(title || 'HANI CRM').trim() || 'HANI CRM';
+  const safeBody =
+    String(body || '').trim() ||
+    (meta?.language === 'te'
+      ? 'కస్టమర్ ఫాలో-అప్ రిమైండర్ సమయం అయింది.'
+      : 'Customer follow-up reminder.');
+
+  if (hasAndroidNotificationBridge()) {
+    try {
+      window.AndroidAPI!.showNotification!(safeTitle, safeBody);
+      void markReminderNotifiedInBackground(tag);
+      return true;
+    } catch {
+      // Fall back to standard browser/PWA notifications below
+    }
+  }
+
+  if (!('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
   const isTe = meta?.language === 'te';
   const swOptions: ExtendedSWNotificationOptions = {
-    body,
+    body: safeBody,
     tag,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
@@ -600,11 +644,11 @@ export async function triggerReminderSystemNotification(
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
         try {
-          await reg.showNotification(title, swOptions);
+          await reg.showNotification(safeTitle, swOptions);
           return true;
         } catch {
           const { actions: _ignoredActions, ...basicOptions } = swOptions;
-          await reg.showNotification(title, basicOptions);
+          await reg.showNotification(safeTitle, basicOptions);
           return true;
         }
       }
@@ -614,8 +658,8 @@ export async function triggerReminderSystemNotification(
   }
 
   try {
-    const notif = new Notification(title, {
-      body,
+    const notif = new Notification(safeTitle, {
+      body: safeBody,
       tag,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
@@ -634,7 +678,26 @@ export async function triggerReminderSystemNotification(
 export async function sendTestMobileNotification(
   language: Language
 ): Promise<'sent' | 'denied' | 'unsupported' | 'iframe'> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (typeof window === 'undefined') {
+    return 'unsupported';
+  }
+  const isTe = language === 'te';
+  const testTitle = isTe ? '💬 HANI CRM టెస్ట్ మెసేజ్' : '💬 HANI CRM Test Message';
+  const testBody = isTe
+    ? 'ఇలా మీ కస్టమర్ రిమైండర్‌లు మొబైల్ పైన మెసేజ్‌లా వస్తాయి!'
+    : 'Customer reminders will pop up on your phone screen just like this!';
+
+  if (hasAndroidNotificationBridge()) {
+    const sentViaAndroid = await triggerReminderSystemNotification(
+      testTitle,
+      testBody,
+      `hani-crm-test-${Date.now()}`,
+      { language }
+    );
+    return sentViaAndroid ? 'sent' : 'denied';
+  }
+
+  if (!('Notification' in window)) {
     return 'unsupported';
   }
   if (isRunningInIframe()) {
@@ -648,12 +711,9 @@ export async function sendTestMobileNotification(
     return 'denied';
   }
 
-  const isTe = language === 'te';
   const sent = await triggerReminderSystemNotification(
-    isTe ? '💬 HANI CRM టెస్ట్ మెసేజ్' : '💬 HANI CRM Test Message',
-    isTe
-      ? 'ఇలా మీ కస్టమర్ రిమైండర్‌లు మొబైల్ పైన మెసేజ్‌లా వస్తాయి!'
-      : 'Customer reminders will pop up on your phone screen just like this!',
+    testTitle,
+    testBody,
     `hani-crm-test-${Date.now()}`,
     { language }
   );

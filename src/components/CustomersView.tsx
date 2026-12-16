@@ -8,6 +8,10 @@ import {
   Clock,
   Filter,
   ArchiveRestore,
+  Archive,
+  Users,
+  Plus,
+  FolderOutput,
 } from 'lucide-react';
 import {
   Customer,
@@ -29,6 +33,8 @@ export type CustomerSearchScope = 'name_acc' | 'name' | 'account' | 'mobile';
 interface CustomersViewProps {
   customers: Customer[];
   isArchiveView?: boolean;
+  archiveSubTab?: 'archived' | 'secondary';
+  onArchiveSubTabChange?: (subTab: 'archived' | 'secondary') => void;
   language: Language;
   syncStatus?: SyncStatus;
   searchQuery?: string;
@@ -44,6 +50,7 @@ interface CustomersViewProps {
   onCallCustomer: (customer: Customer) => void;
   onTogglePin: (customerId: string) => void;
   onToggleArchive: (customerId: string) => void;
+  onToggleSecondaryList?: (customerId: string) => void;
   onDeleteCustomer: (customerId: string) => void;
   onOpenReminder: (customer: Customer) => void;
   onUpdateCustomer?: (customer: Customer) => void;
@@ -133,6 +140,8 @@ function getSearchRelevanceRank(customer: Customer, rawQuery: string): number {
 export const CustomersView: React.FC<CustomersViewProps> = ({
   customers,
   isArchiveView = false,
+  archiveSubTab: externalArchiveSubTab,
+  onArchiveSubTabChange,
   language,
   syncStatus = 'idle',
   searchQuery: externalSearchQuery,
@@ -148,6 +157,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onCallCustomer,
   onTogglePin: _onTogglePin,
   onToggleArchive,
+  onToggleSecondaryList,
   onDeleteCustomer: _onDeleteCustomer,
   onOpenReminder,
   onUpdateCustomer: _onUpdateCustomer,
@@ -198,6 +208,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     try {
       const saved = localStorage.getItem('hani_crm_sort_option');
       if (
+        saved === 'id_serial' ||
         saved === 'newest' ||
         saved === 'oldest' ||
         saved === 'alphabetical' ||
@@ -238,12 +249,40 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const [internalArchiveSubTab, setInternalArchiveSubTab] = useState<'archived' | 'secondary'>('archived');
+  const archiveSubTab = externalArchiveSubTab ?? internalArchiveSubTab;
+  const setArchiveSubTab = (tab: 'archived' | 'secondary') => {
+    if (onArchiveSubTabChange) {
+      onArchiveSubTabChange(tab);
+    } else {
+      setInternalArchiveSubTab(tab);
+    }
+  };
+
+  const archivedOnlyCount = useMemo(
+    () => customers.filter((c) => Boolean(c.isArchived) && !c.isSecondaryList).length,
+    [customers]
+  );
+
+  const secondaryListCount = useMemo(
+    () => customers.filter((c) => Boolean(c.isSecondaryList) && !c.isArchived).length,
+    [customers]
+  );
+
+  const isSecondaryArchiveTab = isArchiveView && archiveSubTab === 'secondary';
+
   const scopedCustomers = useMemo(
     () =>
-      customers.filter((c) =>
-        isArchiveView ? Boolean(c.isArchived) : !c.isArchived
-      ),
-    [customers, isArchiveView]
+      customers.filter((c) => {
+        if (!isArchiveView) {
+          return !c.isArchived && !c.isSecondaryList;
+        }
+        if (archiveSubTab === 'secondary') {
+          return Boolean(c.isSecondaryList) && !c.isArchived;
+        }
+        return Boolean(c.isArchived) && !c.isSecondaryList;
+      }),
+    [customers, isArchiveView, archiveSubTab]
   );
 
   const trimmedQuery = searchQuery.trim();
@@ -257,6 +296,33 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           getSearchRelevanceRank(a, trimmedQuery) -
           getSearchRelevanceRank(b, trimmedQuery);
         if (rankDiff !== 0) return rankDiff;
+      }
+
+      if (sortOption === 'id_serial') {
+        const rawA = (a.accountNumber || '').trim();
+        const rawB = (b.accountNumber || '').trim();
+        if (rawA && !rawB) return -1;
+        if (!rawA && rawB) return 1;
+        if (rawA && rawB) {
+          const normA = rawA.replace(/^id[\s\-_:]*/i, '').trim() || rawA;
+          const normB = rawB.replace(/^id[\s\-_:]*/i, '').trim() || rawB;
+          const numCmp = normA.localeCompare(normB, 'en', {
+            numeric: true,
+            sensitivity: 'base',
+          });
+          if (numCmp !== 0) return numCmp;
+          if (rawA !== rawB) {
+            return rawA.localeCompare(rawB, 'en', {
+              numeric: true,
+              sensitivity: 'base',
+            });
+          }
+        }
+        const nameDiff = a.name.localeCompare(b.name, undefined, {
+          sensitivity: 'base',
+        });
+        if (nameDiff !== 0) return nameDiff;
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
       }
 
       if (sortOption === 'newest') {
@@ -396,7 +462,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   'list'
                 )}`}
               >
-                A/C-
+                ID-
                 {highlightAcc ? (
                   <HighlightText
                     text={c.accountNumber}
@@ -457,7 +523,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {isArchiveView && (
+            {isArchiveView && !isSecondaryArchiveTab && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -469,6 +535,21 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 aria-label={t.unarchiveCustomer}
               >
                 <ArchiveRestore className="w-4 h-4" />
+              </button>
+            )}
+
+            {isSecondaryArchiveTab && onToggleSecondaryList && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSecondaryList(c.id);
+                }}
+                className="p-2 rounded-xl bg-amber-950/10 hover:bg-sky-600 hover:text-white text-slate-900 border border-black/10 shadow-xs active:scale-95 transition-all min-h-[38px] min-w-[38px] flex items-center justify-center"
+                title={language === 'te' ? 'ప్రధాన లిస్ట్‌కు మార్చండి' : 'Move to Main List'}
+                aria-label={language === 'te' ? 'ప్రధాన లిస్ట్‌కు మార్చండి' : 'Move to Main List'}
+              >
+                <FolderOutput className="w-4 h-4" />
               </button>
             )}
 
@@ -494,17 +575,19 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCallCustomer(c);
-              }}
-              className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs active:scale-95 transition-all min-h-[38px] min-w-[38px] flex items-center justify-center"
-              title={`${t.callNow}: ${c.mobile}`}
-            >
-              <PhoneCall className="w-4 h-4" />
-            </button>
+            {c.mobile && c.mobile.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCallCustomer(c);
+                }}
+                className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs active:scale-95 transition-all min-h-[38px] min-w-[38px] flex items-center justify-center"
+                title={`${t.callNow}: ${c.mobile}`}
+              >
+                <PhoneCall className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -535,7 +618,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             >
               {c.accountNumber ? (
                 <>
-                  A/C-
+                  ID-
                   {highlightAcc ? (
                     <HighlightText
                       text={c.accountNumber}
@@ -547,7 +630,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   )}
                 </>
               ) : (
-                'A/C-'
+                'ID-'
               )}
             </span>
           </span>
@@ -639,7 +722,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           )}
 
           <div className="flex items-center gap-1 shrink-0">
-            {isArchiveView && (
+            {isArchiveView && !isSecondaryArchiveTab && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -653,17 +736,33 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <ArchiveRestore className="w-3.5 h-3.5" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCallCustomer(c);
-              }}
-              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs active:scale-95 transition-all flex items-center justify-center"
-              title={`${t.callNow}: ${c.mobile}`}
-            >
-              <PhoneCall className="w-3.5 h-3.5" />
-            </button>
+            {isSecondaryArchiveTab && onToggleSecondaryList && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSecondaryList(c.id);
+                }}
+                className="p-1.5 rounded-lg bg-amber-950/10 hover:bg-sky-600 hover:text-white text-slate-900 border border-black/10 flex items-center justify-center"
+                title={language === 'te' ? 'ప్రధాన లిస్ట్‌కు మార్చండి' : 'Move to Main List'}
+                aria-label={language === 'te' ? 'ప్రధాన లిస్ట్‌కు మార్చండి' : 'Move to Main List'}
+              >
+                <FolderOutput className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {c.mobile && c.mobile.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCallCustomer(c);
+                }}
+                className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs active:scale-95 transition-all flex items-center justify-center"
+                title={`${t.callNow}: ${c.mobile}`}
+              >
+                <PhoneCall className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -709,7 +808,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       'compact'
                     )}`}
                   >
-                    A/C-
+                    ID-
                     {highlightAcc ? (
                       <HighlightText
                         text={c.accountNumber}
@@ -749,7 +848,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
         {/* Right Actions */}
         <div className="flex items-center gap-1 shrink-0">
-          {isArchiveView && (
+          {isArchiveView && !isSecondaryArchiveTab && (
             <button
               type="button"
               onClick={(e) => {
@@ -761,6 +860,21 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               aria-label={t.unarchiveCustomer}
             >
               <ArchiveRestore className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {isSecondaryArchiveTab && onToggleSecondaryList && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSecondaryList(c.id);
+              }}
+              className="p-1.5 rounded-lg bg-slate-100 hover:bg-sky-600 hover:text-white text-slate-800 dark:bg-slate-800 dark:text-slate-200 min-h-[34px] min-w-[34px] flex items-center justify-center transition-colors"
+              title={language === 'te' ? 'ప్రధాన లిస్ట్‌కు మార్చండి' : 'Move to Main List'}
+              aria-label={language === 'te' ? 'ప్రధాన లిస్ట్‌కు మార్చండి' : 'Move to Main List'}
+            >
+              <FolderOutput className="w-3.5 h-3.5" />
             </button>
           )}
 
@@ -782,17 +896,19 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onCallCustomer(c);
-            }}
-            className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] min-w-[34px] flex items-center justify-center"
-            title={`${t.callNow}: ${c.mobile}`}
-          >
-            <PhoneCall className="w-3.5 h-3.5" />
-          </button>
+          {c.mobile && c.mobile.trim().length > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCallCustomer(c);
+              }}
+              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] min-w-[34px] flex items-center justify-center"
+              title={`${t.callNow}: ${c.mobile}`}
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     );
@@ -813,8 +929,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         : 'Search by Customer Name...'
       : searchScope === 'account'
       ? language === 'te'
-        ? 'A/C నంబర్‌తో వెతకండి...'
-        : 'Search by A/C Number...'
+        ? 'ID నంబర్‌తో వెతకండి...'
+        : 'Search by ID Number...'
       : searchScope === 'mobile'
       ? language === 'te'
         ? 'మొబైల్ నంబర్‌తో వెతకండి...'
@@ -898,6 +1014,80 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         </div>
       </div>
 
+      {/* Archive Sub-Tabs: Archived Customers vs Separate Customer List */}
+      {isArchiveView && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/80 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setArchiveSubTab('archived')}
+              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
+                archiveSubTab === 'archived'
+                  ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {language === 'te' ? 'ఆర్కైవ్' : 'Archived'}
+              </span>
+              <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums">
+                {archivedOnlyCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setArchiveSubTab('secondary')}
+              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
+                archiveSubTab === 'secondary'
+                  ? 'bg-slate-900 dark:bg-amber-400 text-amber-300 dark:text-slate-950 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {language === 'te' ? 'ప్రత్యేక లిస్ట్' : 'Separate List'}
+              </span>
+              <span
+                className={`font-mono text-[11px] px-1.5 py-0.5 rounded-md tabular-nums ${
+                  archiveSubTab === 'secondary'
+                    ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                    : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {secondaryListCount}
+              </span>
+            </button>
+          </div>
+
+          {isSecondaryArchiveTab && (
+            <div className="bg-amber-50/90 dark:bg-slate-900 border border-amber-200/90 dark:border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                  {language === 'te'
+                    ? 'ప్రత్యేక కస్టమర్ జాబితా'
+                    : 'Separate Customer List'}
+                </p>
+                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400 truncate">
+                  {language === 'te'
+                    ? 'ప్రధాన జాబితా & ఈరోజు లిస్ట్‌కు వేరుగా ఉంటుంది'
+                    : 'Kept separate from main list & daily queue'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onAddNewCustomer}
+                className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all shrink-0 min-h-[38px]"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>{language === 'te' ? 'చేర్చండి' : 'Add Customer'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Customer Tiles Rendering (List, 2-Column ColorNote Grid, or Compact View) */}
       <div>
         {filteredCustomers.length === 0 && archivedSearchMatches.length === 0 ? (
@@ -906,6 +1096,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="search"
               language={language}
               searchQuery={searchQuery}
+              onAction={onAddNewCustomer}
+            />
+          ) : isSecondaryArchiveTab ? (
+            <EmptyState
+              type="secondary_list"
+              language={language}
               onAction={onAddNewCustomer}
             />
           ) : isArchiveView ? (

@@ -28,6 +28,7 @@ import {
   formatCurrencyINR,
   formatDisplayDate,
 } from '../utils/ledgerExport';
+import { getDownloadErrorMessage } from '../utils/fileDownload';
 
 interface LedgerViewProps {
   customers: Customer[];
@@ -277,7 +278,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     );
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     if (datedRows.length === 0) {
       showNotice(
         isTe ? 'డౌన్‌లోడ్ చేయడానికి ఎంట్రీలు లేవు.' : 'No ledger entries to export.',
@@ -288,15 +289,20 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     const prefix = selectedCustomer
       ? `ledger_${selectedCustomer.name.replace(/[^a-zA-Z0-9]+/g, '_')}`
       : 'credit_debit_balance_sheet';
-    exportLedgerSheetToCsv(datedRows, language, prefix);
-    showNotice(
-      isTe
-        ? `${datedRows.length} ఎంట్రీల CSV షీట్ డౌన్‌లోడ్ అయింది!`
-        : `Exported ${datedRows.length} entries to CSV!`
-    );
+    const result = await exportLedgerSheetToCsv(datedRows, language, prefix);
+    if (result.ok) {
+      showNotice(
+        isTe
+          ? `${datedRows.length} ఎంట్రీల CSV షీట్ డౌన్‌లోడ్ అయింది!`
+          : `Exported ${datedRows.length} entries to CSV!`
+      );
+    } else {
+      const errMsg = getDownloadErrorMessage(result, language);
+      if (errMsg) showNotice(errMsg, 'error');
+    }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (datedRows.length === 0 && customerSummaries.every((s) => s.entryCount === 0)) {
       showNotice(
         isTe ? 'డౌన్‌లోడ్ చేయడానికి ఎంట్రీలు లేవు.' : 'No ledger entries to export.',
@@ -307,12 +313,17 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     const prefix = selectedCustomer
       ? `ledger_${selectedCustomer.name.replace(/[^a-zA-Z0-9]+/g, '_')}`
       : 'credit_debit_balance_sheet';
-    exportLedgerSheetToExcel(datedRows, customerSummaries, language, prefix);
-    showNotice(
-      isTe
-        ? 'క్రెడిట్ / డెబిట్ Excel (.xlsx) షీట్ డౌన్‌లోడ్ అయింది!'
-        : 'Credit / Debit Excel (.xlsx) sheet downloaded!'
-    );
+    const result = await exportLedgerSheetToExcel(datedRows, customerSummaries, language, prefix);
+    if (result.ok) {
+      showNotice(
+        isTe
+          ? 'క్రెడిట్ / డెబిట్ Excel (.xlsx) షీట్ డౌన్‌లోడ్ అయింది!'
+          : 'Credit / Debit Excel (.xlsx) sheet downloaded!'
+      );
+    } else {
+      const errMsg = getDownloadErrorMessage(result, language);
+      if (errMsg) showNotice(errMsg, 'error');
+    }
   };
 
   const renderBalanceBadge = (balance: number) => {
@@ -374,7 +385,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             {selectedCustomer
               ? `${selectedCustomer.name}${
                   selectedCustomer.accountNumber
-                    ? ` (A/c-${selectedCustomer.accountNumber})`
+                    ? ` (ID-${selectedCustomer.accountNumber})`
                     : ''
                 }`
               : `${t.allCustomersOpt} (${customers.length})`}
@@ -434,7 +445,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               <p className="font-extrabold text-sm text-slate-950 dark:text-white truncate">
                 {selectedCustomer.name}
                 {selectedCustomer.accountNumber
-                  ? ` · A/c-${selectedCustomer.accountNumber}`
+                  ? ` · ID-${selectedCustomer.accountNumber}`
                   : ''}
               </p>
               <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 truncate">
@@ -555,7 +566,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             {visibleCustomers.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
-                {c.accountNumber ? ` (A/c-${c.accountNumber})` : ''}
+                {c.accountNumber ? ` (ID-${c.accountNumber})` : ''}
               </option>
             ))}
           </select>
@@ -630,7 +641,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         </h3>
                         {customer.accountNumber && (
                           <span className="font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
-                            A/c-
+                            ID-
                             <HighlightText
                               text={customer.accountNumber}
                               query={searchQuery}
@@ -776,7 +787,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                           <HighlightText text={row.customerName} query={searchQuery} />
                           {row.accountNumber ? (
                             <span className="ml-1.5 font-mono text-[10px] font-bold text-slate-600 dark:text-slate-400">
-                              (A/c-
+                              (ID-
                               <HighlightText
                                 text={row.accountNumber}
                                 query={searchQuery}
@@ -892,7 +903,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
-                      {c.accountNumber ? ` (A/c-${c.accountNumber})` : ''}
+                      {c.accountNumber ? ` (ID-${c.accountNumber})` : ''}
                       {c.isArchived ? (isTe ? ' [ఆర్కైవ్]' : ' [Archived]') : ''}
                     </option>
                   ))}

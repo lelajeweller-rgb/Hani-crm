@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { Customer, Language, LedgerEntry } from '../types';
+import { downloadFileBlob, DownloadResult } from './fileDownload';
 
 export interface DatedLedgerRow {
   entry: LedgerEntry;
@@ -134,18 +135,18 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return safe;
 }
 
-export function exportLedgerSheetToCsv(
+export async function exportLedgerSheetToCsv(
   rows: DatedLedgerRow[],
   language: Language,
   filePrefix = 'credit_debit_balance_sheet'
-): void {
+): Promise<DownloadResult> {
   const isTe = language === 'te';
   const headers = isTe
     ? [
         'క్ర.సం',
         'తేదీ',
         'కస్టమర్ పేరు',
-        'A/c నంబర్',
+        'ID నంబర్',
         'మొబైల్',
         'రకం',
         'డెబిట్ / ఇచ్చింది (₹)',
@@ -158,7 +159,7 @@ export function exportLedgerSheetToCsv(
         'S.No',
         'Date',
         'Customer Name',
-        'A/c No.',
+        'ID No.',
         'Mobile',
         'Type',
         'Debit / Given (₹)',
@@ -212,26 +213,18 @@ export function exportLedgerSheetToCsv(
     totalsRow.map(escapeCsvCell).join(','),
   ];
 
-  const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+  const mimeType = 'text/csv;charset=utf-8;';
+  const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], { type: mimeType });
   const dateStr = new Date().toISOString().slice(0, 10);
-  link.href = url;
-  link.download = `${filePrefix}_${dateStr}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return downloadFileBlob(blob, `${filePrefix}_${dateStr}.csv`, mimeType);
 }
 
-export function exportLedgerSheetToExcel(
+export async function exportLedgerSheetToExcel(
   rows: DatedLedgerRow[],
   summaries: CustomerBalanceSummary[],
   language: Language,
   filePrefix = 'credit_debit_balance_sheet'
-): void {
+): Promise<DownloadResult> {
   const isTe = language === 'te';
   const workbook = XLSX.utils.book_new();
 
@@ -242,7 +235,7 @@ export function exportLedgerSheetToExcel(
           'క్ర.సం': idx + 1,
           'తేదీ': row.entry.date,
           'కస్టమర్ పేరు': row.customerName,
-          'A/c నంబర్': row.accountNumber,
+          'ID నంబర్': row.accountNumber,
           'మొబైల్': row.mobile,
           'రకం': row.entry.type === 'debit' ? 'డెబిట్ (బాకీ)' : 'క్రెడిట్ (జమ)',
           'డెబిట్ / ఇచ్చింది (₹)': row.debitAmount,
@@ -255,7 +248,7 @@ export function exportLedgerSheetToExcel(
           'S.No': idx + 1,
           'Date': row.entry.date,
           'Customer Name': row.customerName,
-          'A/c No.': row.accountNumber,
+          'ID No.': row.accountNumber,
           'Mobile': row.mobile,
           'Type': row.entry.type === 'debit' ? 'Debit' : 'Credit',
           'Debit / Given (₹)': row.debitAmount,
@@ -293,7 +286,7 @@ export function exportLedgerSheetToExcel(
       ? {
           'క్ర.సం': idx + 1,
           'కస్టమర్ పేరు': item.customer.name,
-          'A/c నంబర్': item.customer.accountNumber || '',
+          'ID నంబర్': item.customer.accountNumber || '',
           'మొబైల్': item.customer.mobile || '',
           'మొత్తం డెబిట్ (₹)': item.totalDebit,
           'మొత్తం క్రెడిట్ (₹)': item.totalCredit,
@@ -305,7 +298,7 @@ export function exportLedgerSheetToExcel(
       : {
           'S.No': idx + 1,
           'Customer Name': item.customer.name,
-          'A/c No.': item.customer.accountNumber || '',
+          'ID No.': item.customer.accountNumber || '',
           'Mobile': item.customer.mobile || '',
           'Total Debit (₹)': item.totalDebit,
           'Total Credit (₹)': item.totalCredit,
@@ -337,16 +330,9 @@ export function exportLedgerSheetToExcel(
   );
 
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+  const mimeType =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const blob = new Blob([buffer], { type: mimeType });
   const dateStr = new Date().toISOString().slice(0, 10);
-  link.href = url;
-  link.download = `${filePrefix}_${dateStr}.xlsx`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return downloadFileBlob(blob, `${filePrefix}_${dateStr}.xlsx`, mimeType);
 }

@@ -23,6 +23,7 @@ import {
   exportDueListToExcel,
   formatCurrencyINR,
 } from '../utils/dueInterest';
+import { getDownloadErrorMessage } from '../utils/fileDownload';
 
 interface DueListViewProps {
   customers: Customer[];
@@ -171,7 +172,7 @@ export const DueListView: React.FC<DueListViewProps> = ({
     );
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     if (filteredRows.length === 0) {
       showNotice(
         isTe ? 'డౌన్‌లోడ్ చేయడానికి డ్యూ ఎంట్రీలు లేవు.' : 'No due items to export.',
@@ -179,13 +180,18 @@ export const DueListView: React.FC<DueListViewProps> = ({
       );
       return;
     }
-    exportDueListToCsv(filteredRows, asOfDateKey, language);
-    showNotice(
-      isTe ? 'డ్యూ లిస్ట్ CSV డౌన్‌లోడ్ అయింది!' : 'Due List CSV downloaded!'
-    );
+    const result = await exportDueListToCsv(filteredRows, asOfDateKey, language);
+    if (result.ok) {
+      showNotice(
+        isTe ? 'డ్యూ లిస్ట్ CSV డౌన్‌లోడ్ అయింది!' : 'Due List CSV downloaded!'
+      );
+    } else {
+      const errMsg = getDownloadErrorMessage(result, language);
+      if (errMsg) showNotice(errMsg, 'error');
+    }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (filteredRows.length === 0) {
       showNotice(
         isTe ? 'డౌన్‌లోడ్ చేయడానికి డ్యూ ఎంట్రీలు లేవు.' : 'No due items to export.',
@@ -193,10 +199,15 @@ export const DueListView: React.FC<DueListViewProps> = ({
       );
       return;
     }
-    exportDueListToExcel(filteredRows, asOfDateKey, language);
-    showNotice(
-      isTe ? 'డ్యూ లిస్ట్ Excel (.xlsx) డౌన్‌లోడ్ అయింది!' : 'Due List Excel (.xlsx) downloaded!'
-    );
+    const result = await exportDueListToExcel(filteredRows, asOfDateKey, language);
+    if (result.ok) {
+      showNotice(
+        isTe ? 'డ్యూ లిస్ట్ Excel (.xlsx) డౌన్‌లోడ్ అయింది!' : 'Due List Excel (.xlsx) downloaded!'
+      );
+    } else {
+      const errMsg = getDownloadErrorMessage(result, language);
+      if (errMsg) showNotice(errMsg, 'error');
+    }
   };
 
   return (

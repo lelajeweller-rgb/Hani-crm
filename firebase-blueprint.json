@@ -64,6 +64,10 @@
           "type": "boolean",
           "description": "Whether the customer card is archived."
         },
+        "isSecondaryList": {
+          "type": "boolean",
+          "description": "Whether the customer belongs to the separate customer list inside the Archive tab."
+        },
         "archivedAt": {
           "type": "string",
           "description": "ISO timestamp string when archived, or empty string when active.",

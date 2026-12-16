@@ -294,7 +294,7 @@ export const DueItemFormModal: React.FC<DueItemFormModalProps> = ({
                 <p className="text-sm font-extrabold text-slate-950 dark:text-white truncate">
                   {lockedCustomer.name}
                   {lockedCustomer.accountNumber
-                    ? ` (A/c-${lockedCustomer.accountNumber})`
+                    ? ` (ID-${lockedCustomer.accountNumber})`
                     : ''}
                 </p>
               </div>
@@ -318,7 +318,7 @@ export const DueItemFormModal: React.FC<DueItemFormModalProps> = ({
                   {sortedCustomers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
-                      {c.accountNumber ? ` (A/c-${c.accountNumber})` : ''}
+                      {c.accountNumber ? ` (ID-${c.accountNumber})` : ''}
                       {c.mobile ? ` · ${c.mobile}` : ''}
                     </option>
                   ))}

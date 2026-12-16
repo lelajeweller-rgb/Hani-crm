@@ -1,4 +1,6 @@
 import { CallOutcome, Customer, Language } from '../types';
+import { getCategoryLabel, normalizeCustomerCategory } from './customerCategories';
+import { downloadFileBlob, DownloadResult } from './fileDownload';
 
 function formatDateTime(iso: string | null | undefined, language: Language): string {
   if (!iso) return '';
@@ -62,7 +64,7 @@ export function buildCustomersCsvContent(
         'క్ర.సం',
         'కస్టమర్ ID',
         'కస్టమర్ పేరు',
-        'A/c నంబర్',
+        'ID నంబర్',
         'మొబైల్ నంబర్',
         'చిరునామా',
         'గమనికలు',
@@ -82,7 +84,7 @@ export function buildCustomersCsvContent(
         'S.No',
         'Customer ID',
         'Customer Name',
-        'A/c No.',
+        'ID No.',
         'Mobile Number',
         'Address',
         'Notes',
@@ -115,7 +117,17 @@ export function buildCustomersCsvContent(
       c.mobile || '',
       c.address || '',
       c.notes || '',
-      c.isArchived ? (isTe ? 'ఆర్కైవ్' : 'Archived') : isTe ? 'యాక్టివ్' : 'Active',
+      c.isArchived
+        ? isTe
+          ? 'ఆర్కైవ్'
+          : 'Archived'
+        : c.isSecondaryList
+          ? isTe
+            ? 'ప్రత్యేక లిస్ట్'
+            : 'Separate List'
+          : isTe
+            ? 'యాక్టివ్'
+            : 'Active',
       c.isPinned ? (isTe ? 'అవును' : 'Yes') : isTe ? 'కాదు' : 'No',
       c.color || 'yellow',
       formatDateTime(c.reminderAt, language),
@@ -138,18 +150,13 @@ export function buildCustomersCsvContent(
   return `\uFEFF${csvLines.join('\r\n')}`;
 }
 
-export function exportCustomersToCsv(customers: Customer[], language: Language): void {
+export async function exportCustomersToCsv(
+  customers: Customer[],
+  language: Language
+): Promise<DownloadResult> {
   const csvContent = buildCustomersCsvContent(customers, language);
-  const blob = new Blob([csvContent], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+  const mimeType = 'text/csv;charset=utf-8;';
+  const blob = new Blob([csvContent], { type: mimeType });
   const dateStr = new Date().toISOString().slice(0, 10);
-  link.href = url;
-  link.download = `customers_export_${dateStr}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return downloadFileBlob(blob, `customers_export_${dateStr}.csv`, mimeType);
 }

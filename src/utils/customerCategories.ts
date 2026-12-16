@@ -22,7 +22,7 @@ export const COLOR_NAME_MAP: Record<
   purple: { en: 'Purple', te: 'ఊదా', dotClass: 'bg-purple-400 border-purple-500' },
   orange: { en: 'Orange', te: 'నారింజ', dotClass: 'bg-orange-400 border-orange-500' },
   cyan: { en: 'Cyan', te: 'సయాన్', dotClass: 'bg-cyan-400 border-cyan-500' },
-  amber: { en: 'Gold', te: 'బంగారు', dotClass: 'bg-yellow-400 border-yellow-500' },
+  amber: { en: 'Amber', te: 'యాంబర్', dotClass: 'bg-yellow-400 border-yellow-500' },
 };
 
 export const CUSTOMER_CATEGORIES: CustomerCategory[] = [
@@ -64,8 +64,8 @@ export const CATEGORY_META: Record<
     activeFilterClass: 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-400/60',
   },
   wholesale: {
-    en: 'Wholesale',
-    te: 'హోల్‌సేల్',
+    en: 'Business',
+    te: 'బిజినెస్',
     badgeClass: 'bg-orange-600 text-white border-orange-700',
     dotClass: 'bg-orange-500 border-orange-600',
     activeFilterClass: 'bg-orange-600 text-white border-orange-700 ring-2 ring-orange-400/60',

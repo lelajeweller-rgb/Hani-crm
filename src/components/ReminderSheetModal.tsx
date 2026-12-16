@@ -5,6 +5,7 @@ import { Customer, Language } from '../types';
 import { translations } from '../i18n/translations';
 import {
   getNotificationPermissionStatus,
+  hasAndroidNotificationBridge,
   isRunningInIframe,
   NotificationPermState,
   requestReminderNotificationPermission,
@@ -101,7 +102,7 @@ export const ReminderSheetModal: React.FC<ReminderSheetModalProps> = ({
   const [notifPerm, setNotifPerm] = useState<NotificationPermState>(() =>
     getNotificationPermissionStatus()
   );
-  const inIframe = isRunningInIframe();
+  const inIframe = isRunningInIframe() && !hasAndroidNotificationBridge();
 
   useEffect(() => {
     if (isOpen && customer) {

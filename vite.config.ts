@@ -26,10 +26,10 @@ export default defineConfig({
       ],
       manifest: {
         id: '/',
-        name: 'HANI CRM',
-        short_name: 'HANI CRM',
+        name: 'Customer Follow-up CRM',
+        short_name: 'Follow-up CRM',
         description:
-          'Jewellery Shop Customer Relationship Management with Telugu & English support, daily call queue, reminders, calendar, and Excel export.',
+          'Universal Customer Follow-up CRM for any business with Telugu & English support, daily call queue, reminders, calendar, and Excel export.',
         theme_color: '#0f172a',
         background_color: '#0f172a',
         display: 'standalone',

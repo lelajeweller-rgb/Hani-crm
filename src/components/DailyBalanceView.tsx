@@ -21,6 +21,10 @@ import { translations } from '../i18n/translations';
 import { SyncStatus, SyncStatusBadge } from './SyncStatusBadge';
 import { getTodayDateKey } from '../services/storage';
 import {
+  downloadFileBlob,
+  getDownloadErrorMessage,
+} from '../utils/fileDownload';
+import {
   buildDailyBalanceLedger,
   CustomerDailyBalanceGroup,
   ResolvedDailyBalanceEntry,
@@ -559,7 +563,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
     );
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (filteredEntries.length === 0) {
       showNotice(isTe ? 'డౌన్‌లోడ్ చేయడానికి ఎంట్రీలు లేవు' : 'No entries to export');
       return;
@@ -567,7 +571,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
 
     const rows = filteredEntries.map((item, idx) => ({
       'S.No': idx + 1,
-      'A/C': item.accountNumber || '',
+      'ID': item.accountNumber || '',
       DATE: formatShortDate(item.date),
       'FULL DATE': item.date,
       RELATION: item.relationPrefix || '',
@@ -582,7 +586,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
 
     const summaryRows = filteredCustomerGroups.map((grp, idx) => ({
       'S.No': idx + 1,
-      'A/C': grp.fullGroup.accountNumber || '',
+      'ID': grp.fullGroup.accountNumber || '',
       NAME: grp.fullGroup.displayName,
       'MOBILE NO': grp.fullGroup.mobile || '',
       BILLS: grp.filteredBills.length,
@@ -625,10 +629,23 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Customer Totals');
 
     const stamp = getTodayDateKey();
-    XLSX.writeFile(wb, `daily_balance_statement_${stamp}.xlsx`);
-    showNotice(
-      isTe ? 'Excel (.xlsx) డౌన్‌లోడ్ అయింది!' : 'Exported Statement (.xlsx)!'
+    const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const mimeType =
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const blob = new Blob([buffer], { type: mimeType });
+    const result = await downloadFileBlob(
+      blob,
+      `daily_balance_statement_${stamp}.xlsx`,
+      mimeType
     );
+    if (result.ok) {
+      showNotice(
+        isTe ? 'Excel (.xlsx) డౌన్‌లోడ్ అయింది!' : 'Exported Statement (.xlsx)!'
+      );
+    } else {
+      const errMsg = getDownloadErrorMessage(result, language);
+      if (errMsg) showNotice(errMsg);
+    }
   };
 
   const isSearching = searchQuery.trim().length > 0;
@@ -980,7 +997,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
                         ·
                       </span>
                       <span className="font-mono text-[11px] font-black text-[#0F274D] dark:text-amber-300 uppercase shrink-0">
-                        {g.accountNumber ? `A/C ${g.accountNumber}` : 'A/C —'}
+                        {g.accountNumber ? `ID-${g.accountNumber}` : 'ID-'}
                       </span>
                       <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                         ·
@@ -1088,7 +1105,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
                   }}
                   className="px-3 py-2.5 even:bg-slate-50/70 dark:even:bg-slate-800/30 hover:bg-amber-50/60 dark:hover:bg-slate-800/60 transition-colors cursor-pointer space-y-1.5"
                 >
-                  {/* Compact Identity Line: DATE · A/C · NAME (+ Same-day Bill badge / History button) */}
+                  {/* Compact Identity Line: DATE · ID · NAME (+ Same-day Bill badge / History button) */}
                   <div className="flex items-center justify-between gap-2 text-xs min-w-0">
                     <div className="flex items-baseline gap-1.5 min-w-0">
                       <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
@@ -1098,7 +1115,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
                         ·
                       </span>
                       <span className="font-mono text-[11px] font-black text-[#0F274D] dark:text-amber-300 uppercase shrink-0">
-                        {item.accountNumber ? `A/C ${item.accountNumber}` : 'A/C —'}
+                        {item.accountNumber ? `ID-${item.accountNumber}` : 'ID-'}
                       </span>
                       <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                         ·
@@ -1293,7 +1310,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
                   </h3>
                   {activeHistoryGroup.accountNumber && (
                     <span className="px-2 py-0.5 rounded-md bg-white text-black font-mono font-black text-[11px] shrink-0">
-                      A/C-{activeHistoryGroup.accountNumber}
+                      ID-{activeHistoryGroup.accountNumber}
                     </span>
                   )}
                 </div>
@@ -1741,7 +1758,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
                             </span>
                             <span className="block font-mono text-[9.5px] font-bold text-slate-900/85 truncate mt-0.5">
                               {c.accountNumber
-                                ? `A/c-${c.accountNumber}`
+                                ? `ID-${c.accountNumber}`
                                 : c.mobile || '—'}
                             </span>
                             {c.accountNumber && c.mobile && (

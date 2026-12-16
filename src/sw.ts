@@ -234,7 +234,7 @@ function buildSmsStyleNotification(r: StoredReminderRecord): {
   options: SWNotificationOptions;
 } {
   const isTe = r.language === 'te';
-  const accPart = r.accountNumber ? ` (A/C-${r.accountNumber})` : '';
+  const accPart = r.accountNumber ? ` (ID-${r.accountNumber})` : '';
   const title = `💬 ${r.customerName}${accPart}`;
 
   const defaultNote = isTe
@@ -376,7 +376,7 @@ swSelf.addEventListener('message', (event) => {
     const isTe = data.language === 'te';
     event.waitUntil(
       swSelf.registration.showNotification(
-        isTe ? '💬 HANI CRM టెస్ట్ మెసేజ్' : '💬 HANI CRM Test Message',
+        isTe ? '💬 కస్టమర్ ఫాలో-అప్ టెస్ట్ మెసేజ్' : '💬 Customer Follow-up Test Message',
         {
           body: isTe
             ? 'ఇలా మీ కస్టమర్ రిమైండర్‌లు మొబైల్ పైన మెసేజ్‌లా వస్తాయి!'

@@ -24,6 +24,7 @@ export type CustomerCategory = 'regular' | 'vip' | 'new' | 'wholesale';
 
 export type ColorNoteViewMode = 'grid' | 'list' | 'compact';
 export type ColorNoteSortOption =
+  | 'id_serial'
   | 'newest'
   | 'oldest'
   | 'alphabetical'
@@ -56,6 +57,7 @@ export interface Customer {
   category?: CustomerCategory;
   isPinned: boolean;
   isArchived?: boolean;
+  isSecondaryList?: boolean;
   archivedAt?: string | null;
   reminderAt?: string | null; // ISO string for follow-up reminder
   reminderNote?: string;
@@ -69,6 +71,8 @@ export interface Customer {
 export interface DailyCallQueue {
   date: string; // 'YYYY-MM-DD'
   customerIds: string[];
+  batchStartId?: number;
+  batchEndId?: number;
 }
 
 export interface ShopSettings {

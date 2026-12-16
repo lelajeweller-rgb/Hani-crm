@@ -1,11 +1,61 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   User,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
+
+interface CapacitorAuthPlugin {
+  signInWithGoogle?: (options?: {
+    skipNativeAuth?: boolean;
+  }) => Promise<{
+    credential?: { idToken?: string | null; accessToken?: string | null } | null;
+  }>;
+  signOut?: () => Promise<void>;
+}
+
+interface CapacitorGoogleAuthPlugin {
+  signIn?: () => Promise<{
+    authentication?: { idToken?: string | null } | null;
+  }>;
+  signOut?: () => Promise<void>;
+}
+
+interface CapacitorRuntime {
+  isNativePlatform?: () => boolean;
+  isPluginAvailable?: (name: string) => boolean;
+  registerPlugin?: <T>(name: string) => T;
+  Plugins?: {
+    FirebaseAuthentication?: CapacitorAuthPlugin;
+    GoogleAuth?: CapacitorGoogleAuthPlugin;
+  };
+}
+
+function getCapacitorRuntime(): CapacitorRuntime | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { Capacitor?: CapacitorRuntime }).Capacitor;
+}
+
+function getCapPlugin<T>(
+  cap: CapacitorRuntime | undefined,
+  name: 'FirebaseAuthentication' | 'GoogleAuth'
+): T | undefined {
+  if (!cap) return undefined;
+  const existing = cap.Plugins?.[name] as T | undefined;
+  if (existing) return existing;
+  if (cap.isPluginAvailable?.(name) && typeof cap.registerPlugin === 'function') {
+    try {
+      return cap.registerPlugin<T>(name);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
 
 interface FirebaseAuthContextValue {
   user: User | null;
@@ -46,15 +96,77 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
     setAuthLoading(true);
     setAuthError(null);
     try {
+      const cap = getCapacitorRuntime();
+      const isNativeApk = Boolean(cap?.isNativePlatform?.());
+
+      if (isNativeApk) {
+        const firebaseAuthPlugin = getCapPlugin<CapacitorAuthPlugin>(
+          cap,
+          'FirebaseAuthentication'
+        );
+        if (typeof firebaseAuthPlugin?.signInWithGoogle === 'function') {
+          const res = await firebaseAuthPlugin.signInWithGoogle();
+          const idToken = res?.credential?.idToken;
+          if (!idToken) {
+            throw new Error(
+              'Google Sign-In did not return an ID token. Verify google-services.json and your Android debug SHA-1 fingerprint in Firebase Console.'
+            );
+          }
+          const credential = GoogleAuthProvider.credential(idToken);
+          await signInWithCredential(auth, credential);
+          return;
+        }
+
+        const googleAuthPlugin = getCapPlugin<CapacitorGoogleAuthPlugin>(
+          cap,
+          'GoogleAuth'
+        );
+        if (typeof googleAuthPlugin?.signIn === 'function') {
+          const res = await googleAuthPlugin.signIn();
+          const idToken = res?.authentication?.idToken;
+          if (!idToken) {
+            throw new Error(
+              'Google Sign-In did not return an ID token. Verify your Android SHA-1 fingerprint and Web Client ID in Firebase Console.'
+            );
+          }
+          const credential = GoogleAuthProvider.credential(idToken);
+          await signInWithCredential(auth, credential);
+          return;
+        }
+
+        setAuthError(
+          'APK Google Sign-In needs @capacitor-firebase/authentication plugin, google-services.json, and your debug SHA-1 added in Firebase Console.'
+        );
+        return;
+      }
+
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        // User intentionally dismissed sign-in popup
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        /cancel|dismiss|12501/i.test(msg)
+      ) {
+        // User intentionally dismissed sign-in
       } else if (code === 'auth/popup-blocked') {
-        setAuthError('Popup was blocked by the browser. Please allow popups to sign in.');
+        setAuthError(
+          'Popup was blocked by the browser. Please allow popups to sign in.'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This domain is not authorized in Firebase Authentication → Authorized domains.'
+        );
+      } else if (
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        /disallowed_useragent/i.test(msg)
+      ) {
+        setAuthError(
+          'Android WebView blocks popup login. Install @capacitor-firebase/authentication with google-services.json & debug SHA-1, or open in Chrome.'
+        );
       } else {
-        setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed');
+        setAuthError(msg || 'Google Sign-In failed');
       }
     } finally {
       setAuthLoading(false);
@@ -65,6 +177,19 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
     setAuthLoading(true);
     setAuthError(null);
     try {
+      const cap = getCapacitorRuntime();
+      if (cap?.isNativePlatform?.()) {
+        const firebaseAuthPlugin = getCapPlugin<CapacitorAuthPlugin>(
+          cap,
+          'FirebaseAuthentication'
+        );
+        await firebaseAuthPlugin?.signOut?.().catch(() => {});
+        const googleAuthPlugin = getCapPlugin<CapacitorGoogleAuthPlugin>(
+          cap,
+          'GoogleAuth'
+        );
+        await googleAuthPlugin?.signOut?.().catch(() => {});
+      }
       await signOut(auth);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Sign out failed');

@@ -3,7 +3,7 @@ import { Plus, Sparkles, UserPlus } from 'lucide-react';
 import { Language } from '../types';
 
 interface EmptyStateProps {
-  type: 'customers' | 'today_calls' | 'calendar' | 'search' | 'archive';
+  type: 'customers' | 'today_calls' | 'calendar' | 'search' | 'archive' | 'secondary_list';
   language: Language;
   onAction?: () => void;
   actionLabel?: string;
@@ -27,8 +27,8 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
           : 'Add Your Very First Customer!',
       desc:
         language === 'te'
-          ? 'కస్టమర్ పేరు, మొబైల్ నంబర్ మరియు A/c No. నమోదు చేయండి. ColorNote రంగులతో ఆర్డర్లు, ఫాలో-అప్‌లు సులభంగా నిర్వహించండి.'
-          : 'Keep customer details, mobile numbers, A/c numbers, and follow-up reminders neatly organized with vibrant ColorNote cards.',
+          ? 'కస్టమర్ పేరు, మొబైల్ నంబర్ మరియు ID No. నమోదు చేయండి. ColorNote రంగులతో ఆర్డర్లు, ఫాలో-అప్‌లు సులభంగా నిర్వహించండి.'
+          : 'Keep customer details, mobile numbers, ID numbers, and follow-up reminders neatly organized with vibrant ColorNote cards.',
       cta: language === 'te' ? '+ మొదటి కస్టమర్‌ను చేర్చండి' : '+ Add First Customer',
     },
     today_calls: {
@@ -51,15 +51,15 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
           : 'No Follow-ups Scheduled For This Date',
       desc:
         language === 'te'
-          ? 'ఈ రోజు కోసం కస్టమర్‌కు డెలివరీ లేదా కాల్ రిమైండర్‌ను సులభంగా షెడ్యూల్ చేయవచ్చు.'
-          : 'Plan ahead by scheduling a reminder, delivery alert, or phone follow-up for this date.',
+          ? 'ఈ రోజు కోసం కస్టమర్‌కు ఫాలో-అప్ లేదా కాల్ రిమైండర్‌ను సులభంగా షెడ్యూల్ చేయవచ్చు.'
+          : 'Plan ahead by scheduling a follow-up reminder or phone call for this date.',
       cta: language === 'te' ? '+ ఈ తేదీకి కస్టమర్‌ను చేర్చండి' : '+ Schedule on this Date',
     },
     search: {
       badge: language === 'te' ? 'ఫలితాలు లేవు' : 'No Matches',
       title:
         language === 'te'
-          ? 'ఈ పేరు లేదా A/c No. తో కస్టమర్లు ఎవరూ లేరు'
+          ? 'ఈ పేరు లేదా ID No. తో కస్టమర్లు ఎవరూ లేరు'
           : 'No Customers Matched Your Search',
       desc:
         language === 'te'
@@ -75,9 +75,21 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
           : 'No Archived Customers Yet',
       desc:
         language === 'te'
-          ? 'ఆర్డర్ పూర్తయిన లేదా పాత కస్టమర్లను ప్రధాన జాబితా నుండి దాచడానికి ఆర్కైవ్ చేయవచ్చు.'
-          : 'Archived customers will appear here so your active customer list remains crisp and focused.',
+          ? 'ఫాలో-అప్ పూర్తయిన లేదా పాత కస్టమర్లను ప్రధాన జాబితా నుండి దాచడానికి ఆర్కైవ్ చేయవచ్చు.'
+          : 'Archived customers will appear here so your active follow-up list remains crisp and focused.',
       cta: undefined,
+    },
+    secondary_list: {
+      badge: language === 'te' ? 'ప్రత్యేక కస్టమర్ లిస్ట్' : 'Separate Customer List',
+      title:
+        language === 'te'
+          ? 'ఈ ప్రత్యేక లిస్ట్‌లో ఇంకా కస్టమర్లు లేరు'
+          : 'No Customers in Separate List Yet',
+      desc:
+        language === 'te'
+          ? 'ప్రధాన కస్టమర్ లిస్ట్ మరియు ఈరోజు 1–30 కాల్ క్యూకు దూరంగా ఉంచాలనుకునే ప్రత్యేక కస్టమర్లను ఇక్కడ విడిగా సేవ్ చేయండి.'
+          : 'Keep a second independent customer list here without mixing it into your main Customers list or daily 1–30 call queue.',
+      cta: language === 'te' ? '+ ఈ లిస్ట్‌లో కస్టమర్‌ను చేర్చండి' : '+ Add Customer to List',
     },
   }[type];
 
@@ -85,11 +97,11 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
 
   return (
     <div className="bg-linear-to-b from-amber-50/70 via-white to-amber-50/40 dark:from-slate-900 dark:via-slate-900/90 dark:to-slate-900 rounded-3xl p-6 sm:p-8 text-center border border-amber-200/80 dark:border-slate-800 shadow-sm space-y-4 max-w-md mx-auto my-3">
-      {/* Friendly Illustration Frame with fallback */}
+      {/* Friendly Illustration Frame */}
       <div className="relative mx-auto w-36 h-36 sm:w-44 sm:h-44 rounded-2xl overflow-hidden shadow-sm border border-amber-200/60 dark:border-amber-500/20 bg-amber-100/40 dark:bg-slate-800 flex items-center justify-center">
         <img
-          src="/src/assets/images/empty_customer_illustration_1793992080693.jpg"
-          alt="Welcome illustration for jewellery ledger"
+          src="/src/assets/images/followup_empty_illustration_1797281178079.jpg"
+          alt="Customer follow-up and reminders illustration"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover select-none"
           loading="lazy"

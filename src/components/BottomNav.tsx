@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Users,
+  PhoneCall,
   CalendarDays,
   Archive,
   Settings,
@@ -12,6 +13,9 @@ interface BottomNavProps {
   activeTab: ActiveTab;
   onChangeTab: (tab: ActiveTab) => void;
   activeCount: number;
+  todayTotalCount?: number;
+  dailyCallGoal?: number;
+  todayRangeText?: string | null;
   calendarCount: number;
   archivedCount?: number;
   language: Language;
@@ -19,6 +23,7 @@ interface BottomNavProps {
 
 export const TAB_ORDER: ActiveTab[] = [
   'customers',
+  'today20',
   'calendar',
   'archive',
   'settings',
@@ -28,11 +33,17 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
   onChangeTab,
   activeCount,
+  todayTotalCount = 0,
+  dailyCallGoal = 30,
+  todayRangeText,
   calendarCount,
   archivedCount = 0,
   language,
 }) => {
   const t = translations[language];
+  const todayLabel = todayRangeText
+    ? `${t.todayTabPrefix} ${todayRangeText}`
+    : `${t.todayTabPrefix} ${dailyCallGoal || 30}`;
 
   const navItems: {
     id: ActiveTab;
@@ -45,6 +56,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       label: t.customers,
       badgeText: activeCount > 0 ? String(activeCount) : null,
       Icon: Users,
+    },
+    {
+      id: 'today20',
+      label: todayLabel,
+      badgeText: todayTotalCount > 0 ? String(todayTotalCount) : null,
+      Icon: PhoneCall,
     },
     {
       id: 'calendar',
@@ -71,7 +88,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       data-no-tab-swipe="true"
       className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
     >
-      <div className="max-w-3xl mx-auto grid grid-cols-4 items-center h-16 px-1 gap-0.5">
+      <div className="max-w-3xl mx-auto grid grid-cols-5 items-center h-16 px-1 gap-0.5">
         {navItems.map(({ id, label, badgeText, Icon }) => {
           const isActive = activeTab === id;
           return (
@@ -86,7 +103,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               }`}
             >
               <div
-                className={`relative flex items-center justify-center px-2.5 py-1 rounded-full transition-colors ${
+                className={`relative flex items-center justify-center px-2 py-1 rounded-full transition-colors ${
                   isActive ? 'bg-amber-200/90 dark:bg-amber-500/20' : ''
                 }`}
               >

@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { CallOutcome, Customer, Language } from '../types';
 import { getCategoryLabel, normalizeCustomerCategory } from './customerCategories';
+import { downloadFileBlob, DownloadResult } from './fileDownload';
 
 function formatDateTime(iso: string | null | undefined, language: Language): string {
   if (!iso) return '';
@@ -44,11 +45,11 @@ function formatOutcome(outcome: CallOutcome, language: Language): string {
   }
 }
 
-export function exportCustomersToExcel(
+export async function exportCustomersToExcel(
   customers: Customer[],
   language: Language,
   fileNamePrefix = 'customers_export'
-): void {
+): Promise<DownloadResult> {
   const isTe = language === 'te';
 
   const customerRows = customers.map((c, index) => {
@@ -63,12 +64,16 @@ export function exportCustomersToExcel(
       return {
         'క్ర.సం': index + 1,
         'కస్టమర్ పేరు': c.name || '',
-        'A/c నంబర్': c.accountNumber || '',
+        'ID నంబర్': c.accountNumber || '',
         'వర్గం': categoryLabel,
         'మొబైల్ నంబర్': c.mobile || '',
         'చిరునామా': c.address || '',
         'గమనికలు': c.notes || '',
-        'స్థితి': c.isArchived ? 'ఆర్కైవ్' : 'యాక్టివ్',
+        'స్థితి': c.isArchived
+          ? 'ఆర్కైవ్'
+          : c.isSecondaryList
+          ? 'ప్రత్యేక లిస్ట్'
+          : 'యాక్టివ్',
         'పిన్': c.isPinned ? 'అవును' : 'కాదు',
         'రంగు': c.color || 'yellow',
         'ఫాలో-అప్ రిమైండర్': formatDateTime(c.reminderAt, language),
@@ -83,12 +88,16 @@ export function exportCustomersToExcel(
     return {
       'S.No': index + 1,
       'Customer Name': c.name || '',
-      'A/c No.': c.accountNumber || '',
+      'ID No.': c.accountNumber || '',
       'Category': categoryLabel,
       'Mobile': c.mobile || '',
       'Address': c.address || '',
       'Notes': c.notes || '',
-      'Status': c.isArchived ? 'Archived' : 'Active',
+      'Status': c.isArchived
+        ? 'Archived'
+        : c.isSecondaryList
+        ? 'Separate List'
+        : 'Active',
       'Pinned': c.isPinned ? 'Yes' : 'No',
       'Color': c.color || 'yellow',
       'Follow-up Reminder': formatDateTime(c.reminderAt, language),
@@ -118,6 +127,7 @@ export function exportCustomersToExcel(
     { wch: 14 },
     { wch: 20 },
     { wch: 20 },
+    { wch: 20 },
   ];
 
   XLSX.utils.book_append_sheet(
@@ -132,7 +142,7 @@ export function exportCustomersToExcel(
       isTe
         ? {
             'కస్టమర్ పేరు': c.name || '',
-            'A/c నంబర్': c.accountNumber || '',
+            'ID నంబర్': c.accountNumber || '',
             'మొబైల్': c.mobile || '',
             'కాల్ సమయం': formatDateTime(log.calledAt, language),
             'ఫలితం': formatOutcome(log.outcome, language),
@@ -140,7 +150,7 @@ export function exportCustomersToExcel(
           }
         : {
             'Customer Name': c.name || '',
-            'A/c No.': c.accountNumber || '',
+            'ID No.': c.accountNumber || '',
             'Mobile': c.mobile || '',
             'Called At': formatDateTime(log.calledAt, language),
             'Outcome': formatOutcome(log.outcome, language),
@@ -167,16 +177,10 @@ export function exportCustomersToExcel(
   }
 
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+  const mimeType =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const blob = new Blob([buffer], { type: mimeType });
   const dateStr = new Date().toISOString().slice(0, 10);
-  link.href = url;
-  link.download = `${fileNamePrefix}_${dateStr}.xlsx`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  const filename = `${fileNamePrefix}_${dateStr}.xlsx`;
+  return downloadFileBlob(blob, filename, mimeType);
 }

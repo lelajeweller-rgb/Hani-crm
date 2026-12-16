@@ -12,12 +12,14 @@ const STORAGE_KEYS = {
   CUSTOMERS: 'hani_crm_customers_v1',
   SETTINGS: 'hani_crm_settings_v1',
   DAILY_QUEUE: 'hani_crm_daily_queue_v1',
+  DAILY_QUEUE_BATCH: 'hani_crm_daily_id_batch_v1',
   LEDGER: 'hani_crm_ledger_v1',
   DUE_LIST: 'hani_crm_duelist_v1',
   DAILY_BALANCE: 'hani_crm_daily_balance_v1',
 };
 
-export const DEFAULT_DAILY_CALL_GOAL = 20;
+export const ID_BATCH_SIZE = 30;
+export const DEFAULT_DAILY_CALL_GOAL = 30;
 
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: '',
@@ -56,7 +58,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1001',
     name: 'Srinivasa Rao',
-    accountNumber: '5001',
+    accountNumber: '1',
     mobile: '9848011223',
     address: 'Governorpet, Vijayawada',
     notes: '',
@@ -69,7 +71,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1002',
     name: 'Lakshmi Prasanna',
-    accountNumber: '5002',
+    accountNumber: '2',
     mobile: '9989045612',
     address: 'Kothapet, Guntur',
     notes: '',
@@ -82,7 +84,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1003',
     name: 'Venkateswara Reddy',
-    accountNumber: '5003',
+    accountNumber: '3',
     mobile: '9440188990',
     address: 'Bhimavaram',
     notes: '',
@@ -95,7 +97,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1004',
     name: 'Ananya Sharma',
-    accountNumber: '5004',
+    accountNumber: '4',
     mobile: '9121233445',
     address: 'Benz Circle, Vijayawada',
     notes: '',
@@ -108,7 +110,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1005',
     name: 'K. Ramalingam',
-    accountNumber: '5005',
+    accountNumber: '5',
     mobile: '9866123987',
     address: 'Tenali',
     notes: '',
@@ -121,7 +123,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1006',
     name: 'Bhavani Shankar',
-    accountNumber: '5006',
+    accountNumber: '6',
     mobile: '9490155221',
     address: 'Eluru Road, Gudivada',
     notes: '',
@@ -134,7 +136,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1007',
     name: 'Padmavathi Amma',
-    accountNumber: '5007',
+    accountNumber: '7',
     mobile: '9701882233',
     address: 'Gandhinagar, Vijayawada',
     notes: '',
@@ -147,7 +149,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   {
     id: 'HN-1008',
     name: 'Naveen Kumar Chowdary',
-    accountNumber: '5008',
+    accountNumber: '8',
     mobile: '9000199283',
     address: 'Tadepalli, Amaravati',
     notes: '',
@@ -158,6 +160,44 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     updatedAt: new Date().toISOString(),
   },
 ];
+
+export function isDueOrTodayReminder(
+  reminderAt: string | null | undefined,
+  todayKey: string
+): boolean {
+  if (!reminderAt) return false;
+  const dt = new Date(reminderAt);
+  if (isNaN(dt.getTime())) return false;
+
+  const [y, m, d] = todayKey.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const endOfToday = new Date(y, m - 1, d, 23, 59, 59, 999);
+  return dt.getTime() <= endOfToday.getTime();
+}
+
+export function extractCustomerIdNumber(accountNumber?: string | null): number | null {
+  const raw = (accountNumber || '').trim();
+  if (!raw) return null;
+  const norm = raw.replace(/^id[\s\-_:]*/i, '').trim() || raw;
+  const match = norm.match(/\d+/);
+  if (!match) return null;
+  const num = parseInt(match[0], 10);
+  return Number.isFinite(num) && num >= 1 ? num : null;
+}
+
+export interface DailyIdBatchInfo {
+  bucketIndex: number;
+  startId: number;
+  endId: number;
+  nextStartId: number;
+  nextEndId: number;
+  inRangeCount: number;
+}
+
+interface DailyIdBatchState {
+  date: string;
+  bucketIndex: number;
+}
 
 export class StorageService {
   private static saveListeners = new Set<() => void>();
@@ -205,6 +245,7 @@ export class StorageService {
           category: normalizeCustomerCategory(c.category),
           isPinned: Boolean(c.isPinned),
           isArchived: Boolean(c.isArchived),
+          isSecondaryList: Boolean(c.isSecondaryList),
           archivedAt: c.archivedAt || null,
           reminderAt: c.reminderAt || null,
           reminderNote: c.reminderNote || '',
@@ -233,37 +274,291 @@ export class StorageService {
     }
   }
 
+  static getAvailableIdBuckets(customers: Customer[]): number[] {
+    const bucketSet = new Set<number>();
+    for (const c of customers) {
+      if (c.isArchived || c.isSecondaryList) continue;
+      const idNum = extractCustomerIdNumber(c.accountNumber);
+      if (idNum !== null) {
+        bucketSet.add(Math.floor((idNum - 1) / ID_BATCH_SIZE));
+      }
+    }
+    return Array.from(bucketSet).sort((a, b) => a - b);
+  }
+
+  private static readDailyBatchState(): DailyIdBatchState | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.DAILY_QUEUE_BATCH);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<DailyIdBatchState>;
+      if (
+        typeof parsed?.date === 'string' &&
+        typeof parsed?.bucketIndex === 'number' &&
+        Number.isInteger(parsed.bucketIndex) &&
+        parsed.bucketIndex >= 0
+      ) {
+        return { date: parsed.date, bucketIndex: parsed.bucketIndex };
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return null;
+  }
+
+  private static saveDailyBatchState(state: DailyIdBatchState): void {
+    try {
+      localStorage.setItem(STORAGE_KEYS.DAILY_QUEUE_BATCH, JSON.stringify(state));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private static resolveBucketIndex(
+    buckets: number[],
+    todayKey: string,
+    advanceSteps = 0
+  ): number | null {
+    if (buckets.length === 0) return null;
+
+    const saved = this.readDailyBatchState();
+    let chosen: number;
+
+    if (!saved) {
+      const idx = advanceSteps % buckets.length;
+      chosen = buckets[idx];
+      this.saveDailyBatchState({ date: todayKey, bucketIndex: chosen });
+      return chosen;
+    }
+
+    if (saved.date === todayKey) {
+      let currentPos = buckets.indexOf(saved.bucketIndex);
+      if (currentPos === -1) {
+        const nextGreater = buckets.findIndex((b) => b >= saved.bucketIndex);
+        currentPos = nextGreater !== -1 ? nextGreater : 0;
+      }
+      const nextPos = (currentPos + advanceSteps) % buckets.length;
+      chosen = buckets[nextPos];
+      if (chosen !== saved.bucketIndex || advanceSteps > 0) {
+        this.saveDailyBatchState({ date: todayKey, bucketIndex: chosen });
+      }
+      return chosen;
+    }
+
+    // Calendar date moved forward -> automatically advance to next 30-ID range (31-60, 61-90, etc.)
+    const currentPos = buckets.indexOf(saved.bucketIndex);
+    if (currentPos !== -1) {
+      const step = (saved.date < todayKey ? 1 : 0) + advanceSteps;
+      chosen = buckets[(currentPos + step) % buckets.length];
+    } else {
+      const nextGreater = buckets.find((b) => b > saved.bucketIndex);
+      if (nextGreater !== undefined) {
+        const basePos = buckets.indexOf(nextGreater);
+        chosen = buckets[(basePos + advanceSteps) % buckets.length];
+      } else {
+        chosen = buckets[advanceSteps % buckets.length];
+      }
+    }
+
+    this.saveDailyBatchState({ date: todayKey, bucketIndex: chosen });
+    return chosen;
+  }
+
+  static buildDailyIdBatchIds(
+    customers: Customer[],
+    todayKey: string,
+    bucketIndex: number
+  ): { customerIds: string[]; startId: number; endId: number; inRangeCount: number } {
+    const startId = bucketIndex * ID_BATCH_SIZE + 1;
+    const endId = (bucketIndex + 1) * ID_BATCH_SIZE;
+    const active = customers.filter((c) => !c.isArchived && !c.isSecondaryList);
+
+    const inRange: Array<{ customer: Customer; idNum: number }> = [];
+    const inRangeIds = new Set<string>();
+
+    for (const c of active) {
+      const idNum = extractCustomerIdNumber(c.accountNumber);
+      if (idNum !== null && idNum >= startId && idNum <= endId) {
+        inRange.push({ customer: c, idNum });
+        inRangeIds.add(c.id);
+      }
+    }
+
+    inRange.sort((a, b) => {
+      if (a.idNum !== b.idNum) return a.idNum - b.idNum;
+      const accCmp = (a.customer.accountNumber || '').localeCompare(
+        b.customer.accountNumber || '',
+        'en',
+        { numeric: true, sensitivity: 'base' }
+      );
+      if (accCmp !== 0) return accCmp;
+      const nameCmp = a.customer.name.localeCompare(b.customer.name, undefined, {
+        sensitivity: 'base',
+      });
+      if (nameCmp !== 0) return nameCmp;
+      return (
+        new Date(a.customer.createdAt).getTime() -
+        new Date(b.customer.createdAt).getTime()
+      );
+    });
+
+    // Any today/overdue reminder outside this ID range is placed at the top so it always appears in today's list
+    const extraDue = active
+      .filter((c) => !inRangeIds.has(c.id) && isDueOrTodayReminder(c.reminderAt, todayKey))
+      .sort(
+        (a, b) =>
+          new Date(a.reminderAt || 0).getTime() -
+          new Date(b.reminderAt || 0).getTime()
+      );
+
+    return {
+      customerIds: [...extraDue.map((c) => c.id), ...inRange.map((item) => item.customer.id)],
+      startId,
+      endId,
+      inRangeCount: inRange.length,
+    };
+  }
+
+  static getDailyIdBatchInfo(
+    customers: Customer[],
+    todayKey: string
+  ): DailyIdBatchInfo | null {
+    const buckets = this.getAvailableIdBuckets(customers);
+    if (buckets.length === 0) return null;
+
+    const bucketIndex = this.resolveBucketIndex(buckets, todayKey, 0);
+    if (bucketIndex === null) return null;
+
+    const currentPos = Math.max(0, buckets.indexOf(bucketIndex));
+    const nextBucketIndex = buckets[(currentPos + 1) % buckets.length];
+    const startId = bucketIndex * ID_BATCH_SIZE + 1;
+    const endId = (bucketIndex + 1) * ID_BATCH_SIZE;
+    const nextStartId = nextBucketIndex * ID_BATCH_SIZE + 1;
+    const nextEndId = (nextBucketIndex + 1) * ID_BATCH_SIZE;
+
+    let inRangeCount = 0;
+    for (const c of customers) {
+      if (c.isArchived || c.isSecondaryList) continue;
+      const idNum = extractCustomerIdNumber(c.accountNumber);
+      if (idNum !== null && idNum >= startId && idNum <= endId) {
+        inRangeCount += 1;
+      }
+    }
+
+    return {
+      bucketIndex,
+      startId,
+      endId,
+      nextStartId,
+      nextEndId,
+      inRangeCount,
+    };
+  }
+
+  static advanceToNextDailyIdBatch(
+    customers: Customer[],
+    todayKey: string,
+    dailyLimit: number = DEFAULT_DAILY_CALL_GOAL
+  ): string[] {
+    const buckets = this.getAvailableIdBuckets(customers);
+    if (buckets.length === 0) {
+      const fallback = this.buildSmartDailyQueue(customers, todayKey, dailyLimit, true);
+      this.saveDailyQueue({ date: todayKey, customerIds: fallback });
+      return fallback;
+    }
+    const nextBucket = this.resolveBucketIndex(buckets, todayKey, 1);
+    if (nextBucket === null) return [];
+    const built = this.buildDailyIdBatchIds(customers, todayKey, nextBucket);
+    this.saveDailyQueue({
+      date: todayKey,
+      customerIds: built.customerIds,
+      batchStartId: built.startId,
+      batchEndId: built.endId,
+    });
+    return built.customerIds;
+  }
+
+  static syncBatchFromCloudIds(
+    cloudIds: string[],
+    customers: Customer[],
+    todayKey: string
+  ): boolean {
+    const buckets = this.getAvailableIdBuckets(customers);
+    if (buckets.length === 0 || cloudIds.length === 0) return false;
+
+    const activeMap = new Map(
+      customers
+        .filter((c) => !c.isArchived && !c.isSecondaryList)
+        .map((c) => [c.id, c])
+    );
+
+    const bucketCounts = new Map<number, number>();
+    for (const id of cloudIds) {
+      const c = activeMap.get(id);
+      if (!c) continue;
+      if (isDueOrTodayReminder(c.reminderAt, todayKey)) continue;
+      const idNum = extractCustomerIdNumber(c.accountNumber);
+      if (idNum === null) return false;
+      const b = Math.floor((idNum - 1) / ID_BATCH_SIZE);
+      bucketCounts.set(b, (bucketCounts.get(b) || 0) + 1);
+    }
+
+    if (bucketCounts.size !== 1) return false;
+    const [cloudBucket] = Array.from(bucketCounts.keys());
+    if (!buckets.includes(cloudBucket)) return false;
+
+    const built = this.buildDailyIdBatchIds(customers, todayKey, cloudBucket);
+    this.saveDailyBatchState({ date: todayKey, bucketIndex: cloudBucket });
+    this.saveDailyQueue({
+      date: todayKey,
+      customerIds: built.customerIds,
+      batchStartId: built.startId,
+      batchEndId: built.endId,
+    });
+    return true;
+  }
+
   static buildSmartDailyQueue(
     customers: Customer[],
     todayKey: string,
     dailyLimit: number = DEFAULT_DAILY_CALL_GOAL,
     preferUncalledToday = false
   ): string[] {
+    const buckets = this.getAvailableIdBuckets(customers);
+    if (buckets.length > 0) {
+      const bucketIndex = this.resolveBucketIndex(
+        buckets,
+        todayKey,
+        preferUncalledToday ? 1 : 0
+      );
+      if (bucketIndex !== null) {
+        return this.buildDailyIdBatchIds(customers, todayKey, bucketIndex).customerIds;
+      }
+    }
+
     const limit = clampDailyGoal(dailyLimit);
-    const active = customers.filter((c) => !c.isArchived);
+    const active = customers.filter((c) => !c.isArchived && !c.isSecondaryList);
 
-    const endOfToday = new Date();
-    endOfToday.setHours(23, 59, 59, 999);
-
-    // 1. Customers with due or today's follow-up reminder come first
-    const dueOrTodayIds: string[] = [];
+    const dueOrToday: Customer[] = [];
     const others: Customer[] = [];
 
     for (const c of active) {
-      if (preferUncalledToday && c.lastCalledDate === todayKey) {
+      if (isDueOrTodayReminder(c.reminderAt, todayKey)) {
+        if (!preferUncalledToday || c.lastCalledDate !== todayKey) {
+          dueOrToday.push(c);
+        }
         continue;
       }
-      if (c.reminderAt) {
-        const ts = new Date(c.reminderAt).getTime();
-        if (!isNaN(ts) && ts <= endOfToday.getTime()) {
-          dueOrTodayIds.push(c.id);
-          continue;
-        }
+      if (preferUncalledToday && c.lastCalledDate === todayKey) {
+        continue;
       }
       others.push(c);
     }
 
-    // 2. Sort remaining customers by least-recently-called first, then pinned
+    dueOrToday.sort(
+      (a, b) =>
+        new Date(a.reminderAt || 0).getTime() - new Date(b.reminderAt || 0).getTime()
+    );
+
     others.sort((a, b) => {
       const aDate = a.lastCalledDate || '0000-00-00';
       const bDate = b.lastCalledDate || '0000-00-00';
@@ -273,8 +568,9 @@ export class StorageService {
       return a.id.localeCompare(b.id);
     });
 
-    const combined = [...dueOrTodayIds, ...others.map((c) => c.id)];
-    return combined.slice(0, limit);
+    const combined = [...dueOrToday.map((c) => c.id), ...others.map((c) => c.id)];
+    const targetLimit = Math.max(limit, dueOrToday.length);
+    return combined.slice(0, targetLimit);
   }
 
   static getOrInitDailyQueue(
@@ -284,62 +580,39 @@ export class StorageService {
   ): string[] {
     const limit = clampDailyGoal(dailyLimit);
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.DAILY_QUEUE);
-      const activeMap = new Map(
-        customers.filter((c) => !c.isArchived).map((c) => [c.id, c])
-      );
-
-      if (raw) {
-        const parsed: DailyCallQueue = JSON.parse(raw);
-        if (parsed.date === todayKey && Array.isArray(parsed.customerIds)) {
-          const validIds = parsed.customerIds.filter((id) => activeMap.has(id));
-          const idSet = new Set(validIds);
-
-          const endOfToday = new Date();
-          endOfToday.setHours(23, 59, 59, 999);
-
-          for (const c of activeMap.values()) {
-            if (idSet.has(c.id)) continue;
-            if (c.reminderAt) {
-              const ts = new Date(c.reminderAt).getTime();
-              if (!isNaN(ts) && ts <= endOfToday.getTime() && validIds.length < limit) {
-                validIds.unshift(c.id);
-                idSet.add(c.id);
+      const buckets = this.getAvailableIdBuckets(customers);
+      if (buckets.length > 0) {
+        const bucketIndex = this.resolveBucketIndex(buckets, todayKey, 0);
+        if (bucketIndex !== null) {
+          const built = this.buildDailyIdBatchIds(customers, todayKey, bucketIndex);
+          const raw = localStorage.getItem(STORAGE_KEYS.DAILY_QUEUE);
+          let needsSave = true;
+          if (raw) {
+            try {
+              const parsed: DailyCallQueue = JSON.parse(raw);
+              if (
+                parsed.date === todayKey &&
+                parsed.batchStartId === built.startId &&
+                parsed.batchEndId === built.endId &&
+                Array.isArray(parsed.customerIds) &&
+                parsed.customerIds.length === built.customerIds.length &&
+                parsed.customerIds.every((id, idx) => id === built.customerIds[idx])
+              ) {
+                needsSave = false;
               }
+            } catch {
+              needsSave = true;
             }
           }
-
-          // If dailyLimit was increased or slots freed up, fill up to the custom limit
-          if (validIds.length < limit) {
-            const fillIds = this.buildSmartDailyQueue(customers, todayKey, limit);
-            for (const fid of fillIds) {
-              if (validIds.length >= limit) break;
-              if (!idSet.has(fid)) {
-                validIds.push(fid);
-                idSet.add(fid);
-              }
-            }
+          if (needsSave) {
+            this.saveDailyQueue({
+              date: todayKey,
+              customerIds: built.customerIds,
+              batchStartId: built.startId,
+              batchEndId: built.endId,
+            });
           }
-
-          // If dailyLimit was decreased, prioritize already-called today + top items up to limit
-          let finalIds = validIds;
-          if (validIds.length > limit) {
-            const calledTodayIds = validIds.filter(
-              (id) => activeMap.get(id)?.lastCalledDate === todayKey
-            );
-            const uncalledIds = validIds.filter(
-              (id) => activeMap.get(id)?.lastCalledDate !== todayKey
-            );
-            finalIds = [...calledTodayIds, ...uncalledIds].slice(0, limit);
-          }
-
-          const changed =
-            finalIds.length !== parsed.customerIds.length ||
-            finalIds.some((id, idx) => id !== parsed.customerIds[idx]);
-          if (changed) {
-            this.saveDailyQueue({ date: todayKey, customerIds: finalIds });
-          }
-          return finalIds;
+          return built.customerIds;
         }
       }
 

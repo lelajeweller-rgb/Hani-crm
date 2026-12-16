@@ -49,6 +49,10 @@ import { translations } from '../i18n/translations';
 import { SyncStatus, SyncStatusBadge } from './SyncStatusBadge';
 import { CustomerSearchScope } from './CustomersView';
 import { exportCustomersToExcel } from '../utils/customerExcelExport';
+import {
+  downloadFileBlob,
+  getDownloadErrorMessage,
+} from '../utils/fileDownload';
 import { getReminderStatus } from './ReminderSheetModal';
 import { useFirebaseAuth } from './FirebaseProvider';
 import { ALL_COLORS } from '../utils/customerCategories';
@@ -56,6 +60,7 @@ import { ColorNoteColorFilterCard } from './ColorNoteColorFilterCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   getNotificationPermissionStatus,
+  hasAndroidNotificationBridge,
   isRunningInIframe,
   requestReminderNotificationPermission,
   sendTestMobileNotification,
@@ -164,6 +169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const saved = localStorage.getItem('hani_crm_sort_option');
       if (
+        saved === 'id_serial' ||
         saved === 'newest' ||
         saved === 'oldest' ||
         saved === 'alphabetical' ||
@@ -187,7 +193,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [notifPermission, setNotifPermission] = useState<NotificationPermState>(() =>
     getNotificationPermissionStatus()
   );
-  const inIframe = isRunningInIframe();
+  const inIframe = isRunningInIframe() && !hasAndroidNotificationBridge();
 
   const currentTheme = settings.theme === 'dark' ? 'dark' : 'light';
   const soundEnabled = settings.soundEnabled !== false;
@@ -288,7 +294,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   };
 
-  const handleQuickBackup = () => {
+  const handleQuickBackup = async () => {
     try {
       const now = new Date();
       let storedViewMode: string | null = null;
@@ -307,7 +313,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       const payload: FullDatabaseBackup = {
         schemaVersion: 2,
-        app: 'HANI CRM',
+        app: 'Customer Follow-up CRM',
         exportedAt: now.toISOString(),
         counts: {
           customers: customers.length,
@@ -331,19 +337,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const blob = new Blob([JSON.stringify(payload, null, 2)], {
         type: 'application/json',
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
       const pad = (n: number) => String(n).padStart(2, '0');
       const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(
         now.getHours()
       )}-${pad(now.getMinutes())}`;
-      link.href = url;
-      link.download = `crm_quick_backup_${stamp}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showNotice(t.quickBackupSaved);
+      const result = await downloadFileBlob(
+        blob,
+        `crm_quick_backup_${stamp}.json`,
+        'application/json'
+      );
+      if (result.ok) {
+        showNotice(
+          result.method === 'capacitor-documents' && result.savedLocation
+            ? `${t.quickBackupSaved} (${result.savedLocation})`
+            : t.quickBackupSaved
+        );
+      } else {
+        const errMsg = getDownloadErrorMessage(result, language);
+        if (errMsg) showNotice(errMsg, 'error');
+      }
     } catch {
       showNotice(
         language === 'te' ? 'బ్యాకప్ డౌన్‌లోడ్ విఫలమైంది' : 'Quick backup failed',
@@ -361,7 +373,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     [activeCustomers]
   );
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
     if (customers.length === 0) {
       showNotice(
         language === 'te'
@@ -372,12 +384,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
     try {
-      exportCustomersToExcel(customers, language, 'customers_export');
-      showNotice(
-        language === 'te'
-          ? `${customers.length} కస్టమర్ల Excel (.xlsx) ఫైల్ డౌన్‌లోడ్ అయింది!`
-          : `Exported ${customers.length} customers to Excel (.xlsx)!`
+      const result = await exportCustomersToExcel(
+        customers,
+        language,
+        'customers_export'
       );
+      if (result.ok) {
+        const savedSuffix =
+          result.method === 'capacitor-documents' && result.savedLocation
+            ? ` (${result.savedLocation})`
+            : '';
+        showNotice(
+          language === 'te'
+            ? `${customers.length} కస్టమర్ల Excel (.xlsx) ఫైల్ డౌన్‌లోడ్ అయింది!${savedSuffix}`
+            : `Exported ${customers.length} customers to Excel (.xlsx)!${savedSuffix}`
+        );
+      } else {
+        const errMsg = getDownloadErrorMessage(result, language);
+        if (errMsg) showNotice(errMsg, 'error');
+      }
     } catch {
       showNotice(
         language === 'te'
@@ -388,7 +413,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleDownloadTodayFollowupsExcel = () => {
+  const handleDownloadTodayFollowupsExcel = async () => {
     if (todaysFollowupCustomers.length === 0) {
       showNotice(
         language === 'te'
@@ -399,16 +424,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
     try {
-      exportCustomersToExcel(
+      const result = await exportCustomersToExcel(
         todaysFollowupCustomers,
         language,
         'todays_followups'
       );
-      showNotice(
-        language === 'te'
-          ? `ఈరోజు ఫాలో-అప్ (${todaysFollowupCustomers.length}) Excel ఫైల్ డౌన్‌లోడ్ అయింది!`
-          : `Exported ${todaysFollowupCustomers.length} today's follow-ups to Excel (.xlsx)!`
-      );
+      if (result.ok) {
+        const savedSuffix =
+          result.method === 'capacitor-documents' && result.savedLocation
+            ? ` (${result.savedLocation})`
+            : '';
+        showNotice(
+          language === 'te'
+            ? `ఈరోజు ఫాలో-అప్ (${todaysFollowupCustomers.length}) Excel ఫైల్ డౌన్‌లోడ్ అయింది!${savedSuffix}`
+            : `Exported ${todaysFollowupCustomers.length} today's follow-ups to Excel (.xlsx)!${savedSuffix}`
+        );
+      } else {
+        const errMsg = getDownloadErrorMessage(result, language);
+        if (errMsg) showNotice(errMsg, 'error');
+      }
     } catch {
       showNotice(
         language === 'te'
@@ -700,9 +734,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           {(authError || cloudSyncError) && (
-            <div className="rounded-xl px-3 py-2 text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900 flex items-center gap-2">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{authError || cloudSyncError}</span>
+            <div className="rounded-xl px-3 py-2 text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900 flex items-start gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="break-words">{authError || cloudSyncError}</span>
             </div>
           )}
         </div>
@@ -828,7 +862,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Tile: Search Option (Name / A/c No. / Mobile) */}
+        {/* Tile: Search Option (Name / ID No. / Mobile) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
@@ -883,8 +917,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
             {language === 'te'
-              ? 'కస్టమర్ లిస్ట్ సెర్చ్‌లో పేరు, A/C నంబర్ లేదా మొబైల్‌లో ఏ వివరాలతో వెతకాలో ఎంచుకోండి.'
-              : 'Choose whether customer search matches Name, A/C No., or Mobile.'}
+              ? 'కస్టమర్ లిస్ట్ సెర్చ్‌లో పేరు, ID నంబర్ లేదా మొబైల్‌లో ఏ వివరాలతో వెతకాలో ఎంచుకోండి.'
+              : 'Choose whether customer search matches Name, ID No., or Mobile.'}
           </p>
         </div>
 
@@ -912,13 +946,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-2 gap-2">
             {(
               [
+                { id: 'id_serial', label: t.sortIdSerial, spanFull: true },
                 { id: 'newest', label: t.sortNewest },
                 { id: 'oldest', label: t.sortOldest },
                 { id: 'alphabetical', label: t.sortName },
                 { id: 'modified', label: t.sortModified },
                 { id: 'color', label: t.sortColor },
                 { id: 'reminder', label: t.sortReminder },
-              ] as { id: ColorNoteSortOption; label: string }[]
+              ] as { id: ColorNoteSortOption; label: string; spanFull?: boolean }[]
             ).map((opt) => {
               const active = currentSortOption === opt.id;
               return (
@@ -926,7 +961,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => handleSortOptionChange(opt.id)}
-                  className={`py-2 px-2.5 rounded-xl font-bold text-xs border transition-colors min-h-[40px] flex items-center justify-center gap-1.5 ${
+                  className={`${
+                    opt.spanFull ? 'col-span-2' : ''
+                  } py-2 px-2.5 rounded-xl font-bold text-xs border transition-colors min-h-[40px] flex items-center justify-center gap-1.5 ${
                     active
                       ? 'bg-slate-900 text-amber-300 border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500'
                       : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -1241,10 +1278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>{t.dataBackup}</span>
             </div>
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              {customers.length +
-                ledgerEntries.length +
-                dueListItems.length +
-                dailyBalanceEntries.length}{' '}
+              {customers.length}{' '}
               {language === 'te' ? 'రికార్డులు' : 'items'}
             </span>
           </div>
@@ -1259,7 +1293,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="truncate">{t.quickBackupBtn} (JSON)</span>
             </span>
             <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-white/20 text-white shrink-0 tabular-nums">
-              {customers.length}C · {dailyBalanceEntries.length}B · {dueListItems.length}D
+              {customers.length} {language === 'te' ? 'కస్టమర్లు' : 'customers'}
             </span>
           </button>
 
