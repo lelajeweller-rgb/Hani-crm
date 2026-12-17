@@ -12,6 +12,7 @@ import { auth, googleProvider } from '../firebase';
 interface CapacitorAuthPlugin {
   signInWithGoogle?: (options?: {
     skipNativeAuth?: boolean;
+    useCredentialManager?: boolean;
   }) => Promise<{
     credential?: { idToken?: string | null; accessToken?: string | null } | null;
   }>;
@@ -105,14 +106,38 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
           'FirebaseAuthentication'
         );
         if (typeof firebaseAuthPlugin?.signInWithGoogle === 'function') {
-          const res = await firebaseAuthPlugin.signInWithGoogle();
+          let res;
+          try {
+            res = await firebaseAuthPlugin.signInWithGoogle({
+              skipNativeAuth: true,
+            });
+          } catch (nativeErr) {
+            const nativeMsg =
+              nativeErr instanceof Error ? nativeErr.message : String(nativeErr || '');
+            const isCancelled = /cancel|dismiss|12501/i.test(nativeMsg);
+            const isCredentialManagerIssue =
+              /credential|no provider|provider configuration|unsupported|reauth failed/i.test(
+                nativeMsg
+              );
+            if (!isCancelled && isCredentialManagerIssue) {
+              res = await firebaseAuthPlugin.signInWithGoogle({
+                skipNativeAuth: true,
+                useCredentialManager: false,
+              });
+            } else {
+              throw nativeErr;
+            }
+          }
           const idToken = res?.credential?.idToken;
           if (!idToken) {
             throw new Error(
               'Google Sign-In did not return an ID token. Verify google-services.json and your Android debug SHA-1 fingerprint in Firebase Console.'
             );
           }
-          const credential = GoogleAuthProvider.credential(idToken);
+          const credential = GoogleAuthProvider.credential(
+            idToken,
+            res?.credential?.accessToken ?? null
+          );
           await signInWithCredential(auth, credential);
           return;
         }

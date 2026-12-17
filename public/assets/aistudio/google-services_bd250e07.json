@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "497488198663",
+    "project_id": "impressive-caldron-k2w8r",
+    "storage_bucket": "impressive-caldron-k2w8r.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:497488198663:android:4b9cf7f83d2a58b0f5fea2",
+        "android_client_info": {
+          "package_name": "com.hanicrm.followup"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "497488198663-ead6j0jm9de2fceqbrg5d592s729a564.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.hanicrm.followup",
+            "certificate_hash": "cc0cb51d102493d9e6e74ca4d13456beaedd50a3"
+          }
+        },
+        {
+          "client_id": "497488198663-t8q7c8v6nqjgkissghk234k343q8n138.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCrKOX1xzCGVzifhxL5lMx_7I9z_DREf_Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "497488198663-t8q7c8v6nqjgkissghk234k343q8n138.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

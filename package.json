@@ -8,9 +8,17 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "android:prepare": "npm run build && ([ -d android ] || npx cap add android) && cp google-services.json android/app/google-services.json && npx cap sync android && rm -rf android/app/src/main/assets/public/assets/aistudio",
+    "android:apk": "npm run android:prepare && (cd android && chmod +x gradlew && ./gradlew clean assembleDebug)"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^8.0.3",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
@@ -25,6 +33,7 @@
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-is": "^19.0.1",
     "recharts": "^3.10.1",
     "vite": "^8.3.0",
     "xlsx": "^0.18.5"

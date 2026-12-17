@@ -1,0 +1,11 @@
+{
+  "appId": "com.hanicrm.followup",
+  "appName": "Hani CRM",
+  "webDir": "dist",
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": true,
+      "providers": ["google.com"]
+    }
+  }
+}
