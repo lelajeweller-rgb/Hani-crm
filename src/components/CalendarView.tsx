@@ -207,7 +207,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   return (
     <div className="pb-28 space-y-3">
       {/* Persistent Sticky Search Bar */}
-      <div className="sticky top-0 z-20 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md pt-3 pb-2.5 -mx-3 px-3 sm:-mx-5 sm:px-5 border-b border-slate-200/80 dark:border-slate-800">
+      <div className="sticky top-0 z-20 bg-[#FCEEF2]/95 dark:bg-slate-950/95 backdrop-blur-md pt-3 pb-2.5 -mx-3 px-3 sm:-mx-5 sm:px-5 border-b border-[#F4D3DF] dark:border-slate-800">
         <SearchCustomerPreview
           query={searchQuery}
           matches={searchedActiveCustomers}

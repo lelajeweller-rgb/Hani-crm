@@ -48,7 +48,7 @@
         "color": {
           "type": "string",
           "description": "ColorNote card theme color.",
-          "enum": ["yellow", "green", "blue", "rose", "purple", "orange", "cyan", "amber"]
+          "enum": ["white", "yellow", "green", "blue", "rose", "purple", "orange", "cyan", "amber"]
         },
         "category": {
           "type": "string",
@@ -520,6 +520,262 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GirviItem": {
+      "title": "GirviItem",
+      "description": "A Girvi (pledge/pawn) record stored in the Archive tab with serial number, principal, monthly due day, interest payments, and closed status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique Girvi item document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this Girvi item.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "User-entered Girvi serial number (e.g., 1, G-001).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "description": "Customer full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Optional customer mobile number.",
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "description": "Customer address or locality.",
+          "maxLength": 300
+        },
+        "amount": {
+          "type": "number",
+          "description": "Positive principal amount taken."
+        },
+        "interestRate": {
+          "type": "number",
+          "description": "Optional monthly interest rate in rupees per 100 (0 to 100; defaults to 2)."
+        },
+        "takenDate": {
+          "type": "string",
+          "description": "Date when the amount was taken in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dueDayOfMonth": {
+          "type": "integer",
+          "description": "Recurring monthly due day of month (1 to 31)."
+        },
+        "interestPayments": {
+          "type": "array",
+          "description": "Bounded list of up to 240 interest payment entries."
+        },
+        "isClosed": {
+          "type": "boolean",
+          "description": "Whether the principal amount was paid back and the Girvi item is closed."
+        },
+        "closedDate": {
+          "type": "string",
+          "description": "Closure date in YYYY-MM-DD format, or empty string when active.",
+          "maxLength": 10
+        },
+        "closedAmountPaid": {
+          "type": "number",
+          "description": "Principal amount paid back when closing the Girvi item (0 when active)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional short note or ornament description.",
+          "maxLength": 500
+        },
+        "reminderDate": {
+          "type": "string",
+          "description": "Optional promised payment reminder date in YYYY-MM-DD format, or empty string.",
+          "maxLength": 10
+        },
+        "reminderNote": {
+          "type": "string",
+          "description": "Optional note about the promised payment reminder.",
+          "maxLength": 300
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "description": "Client ISO timestamp preserving original creation order.",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every mutation."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "serialNumber",
+        "name",
+        "address",
+        "amount",
+        "takenDate",
+        "dueDayOfMonth",
+        "interestPayments",
+        "isClosed",
+        "closedDate",
+        "closedAmountPaid",
+        "notes",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchemeItem": {
+      "title": "SchemeItem",
+      "description": "A customer flexible-installment savings scheme record managed in the Archive tab with committed months, variable monthly payments, and closed status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique scheme document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this scheme record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemeId": {
+          "type": "string",
+          "description": "User-entered scheme identifier (e.g., S-1 or 101).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "customerId": {
+          "type": "string",
+          "description": "Optional customer ID or account number for lookup.",
+          "maxLength": 64
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Optional customer mobile number.",
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "description": "Customer address or locality.",
+          "maxLength": 300
+        },
+        "monthlyInstallment": {
+          "type": "number",
+          "description": "Optional suggested/reference monthly installment amount (0 or higher; actual monthly payments are flexible)."
+        },
+        "totalMonths": {
+          "type": "integer",
+          "description": "Committed number of months for the scheme (1 to 120)."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "Scheme start date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "payments": {
+          "type": "array",
+          "description": "Bounded list of up to 240 flexible monthly payment entries."
+        },
+        "isClosed": {
+          "type": "boolean",
+          "description": "Whether the scheme has been closed/settled."
+        },
+        "closedDate": {
+          "type": "string",
+          "description": "Closure date in YYYY-MM-DD format, or empty string when active.",
+          "maxLength": 10
+        },
+        "finalAmountPaid": {
+          "type": "number",
+          "description": "Final total amount settled/paid when closing the scheme (0 when active)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional short note or plan description.",
+          "maxLength": 500
+        },
+        "reminderDate": {
+          "type": "string",
+          "description": "Optional promised payment reminder date in YYYY-MM-DD format, or empty string.",
+          "maxLength": 10
+        },
+        "reminderNote": {
+          "type": "string",
+          "description": "Optional note about the promised payment reminder.",
+          "maxLength": 300
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "description": "Client ISO timestamp preserving original creation order.",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every mutation."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "schemeId",
+        "customerId",
+        "customerName",
+        "address",
+        "monthlyInstallment",
+        "totalMonths",
+        "startDate",
+        "payments",
+        "isClosed",
+        "closedDate",
+        "finalAmountPaid",
+        "notes",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -558,6 +814,18 @@
         "$ref": "#/entities/DailyBalanceEntry"
       },
       "description": "Private daily balance register entries (A/C, DATE, NAME, BAL)."
+    },
+    "/users/{userId}/girviItems/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/GirviItem"
+      },
+      "description": "Private Girvi (pledge) items managed inside the Archive tab."
+    },
+    "/users/{userId}/schemeItems/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/SchemeItem"
+      },
+      "description": "Private customer savings scheme records with flexible monthly payments managed inside the Archive tab."
     }
   }
 }

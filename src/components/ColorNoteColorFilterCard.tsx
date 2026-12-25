@@ -15,21 +15,21 @@ interface ColorNoteColorFilterCardProps {
 const COLOR_LABELS_STORAGE_KEY = 'hani_crm_color_labels';
 const SHOW_COUNTS_STORAGE_KEY = 'hani_crm_color_filter_show_counts';
 
-// Ordered to match ColorNote's 2-column grid (Clear '/' at top-left, then Coral/Rose, Orange, Yellow, Green, Blue, Purple, Cyan, Gold)
+// Show only the 4 active colors in light ColorNote shades: White, Pink, Yellow, Green
 const GRID_COLOR_ORDER: {
   color: ColorNoteColor;
   bgClass: string;
   hoverBgClass: string;
 }[] = [
   {
-    color: 'rose',
-    bgClass: 'bg-[#FA7578]',
-    hoverBgClass: 'hover:bg-[#F46367]',
+    color: 'white',
+    bgClass: 'bg-[#F3F4F6]',
+    hoverBgClass: 'hover:bg-[#E5E7EB]',
   },
   {
-    color: 'orange',
-    bgClass: 'bg-[#FFA64C]',
-    hoverBgClass: 'hover:bg-[#FA9938]',
+    color: 'rose',
+    bgClass: 'bg-[#FBCFE8]',
+    hoverBgClass: 'hover:bg-[#F9A8D4]',
   },
   {
     color: 'yellow',
@@ -40,26 +40,6 @@ const GRID_COLOR_ORDER: {
     color: 'green',
     bgClass: 'bg-[#91D85A]',
     hoverBgClass: 'hover:bg-[#82CE49]',
-  },
-  {
-    color: 'blue',
-    bgClass: 'bg-[#7CA9FF]',
-    hoverBgClass: 'hover:bg-[#699BFF]',
-  },
-  {
-    color: 'purple',
-    bgClass: 'bg-[#B88DF2]',
-    hoverBgClass: 'hover:bg-[#AA79EE]',
-  },
-  {
-    color: 'cyan',
-    bgClass: 'bg-[#67D4E4]',
-    hoverBgClass: 'hover:bg-[#52C8DA]',
-  },
-  {
-    color: 'amber',
-    bgClass: 'bg-[#E2AD6B]',
-    hoverBgClass: 'hover:bg-[#D99F58]',
   },
 ];
 

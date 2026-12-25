@@ -832,6 +832,13 @@ export const COLORNOTE_PALETTES: Record<
   string,
   { bg: string; border: string; header: string; text: string; badge: string }
 > = {
+  white: {
+    bg: 'bg-white',
+    border: 'border-slate-200',
+    header: 'bg-slate-100/90 text-slate-950',
+    text: 'text-slate-950',
+    badge: 'bg-slate-200/80 text-slate-800',
+  },
   yellow: {
     bg: 'bg-amber-50',
     border: 'border-amber-200',

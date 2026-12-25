@@ -9,13 +9,19 @@ import {
   Filter,
   ArchiveRestore,
   Archive,
-  Users,
-  Plus,
+  BookOpen,
   FolderOutput,
+  Landmark,
+  PiggyBank,
 } from 'lucide-react';
 import {
+  ArchiveSubTab,
   Customer,
+  GirviInterestPayment,
+  GirviItem,
   Language,
+  SchemeItem,
+  SchemePayment,
   ColorNoteColor,
   ColorNoteViewMode,
   ColorNoteSortOption,
@@ -27,14 +33,18 @@ import { HighlightText } from './HighlightText';
 import { EmptyState } from './EmptyState';
 import { SearchCustomerPreview } from './SearchCustomerPreview';
 import { SyncStatus, SyncStatusBadge } from './SyncStatusBadge';
+import { GirviListView } from './GirviListView';
+import { SchemeListView } from './SchemeListView';
+import { DailyAccountsView } from './DailyAccountsView';
+import { getDailyAccountsCustomerCount } from '../services/dailyAccountsDb';
 
 export type CustomerSearchScope = 'name_acc' | 'name' | 'account' | 'mobile';
 
 interface CustomersViewProps {
   customers: Customer[];
   isArchiveView?: boolean;
-  archiveSubTab?: 'archived' | 'secondary';
-  onArchiveSubTabChange?: (subTab: 'archived' | 'secondary') => void;
+  archiveSubTab?: ArchiveSubTab;
+  onArchiveSubTabChange?: (subTab: ArchiveSubTab) => void;
   language: Language;
   syncStatus?: SyncStatus;
   searchQuery?: string;
@@ -55,6 +65,27 @@ interface CustomersViewProps {
   onOpenReminder: (customer: Customer) => void;
   onUpdateCustomer?: (customer: Customer) => void;
   onViewHistory?: (customer: Customer) => void;
+  todayKey?: string;
+  girviItems?: GirviItem[];
+  focusGirviItemId?: string | null;
+  onClearFocusGirviItem?: () => void;
+  onSaveGirviItem?: (item: GirviItem) => void;
+  onDeleteGirviItem?: (itemId: string) => void;
+  onAddGirviInterest?: (itemId: string, payment: GirviInterestPayment) => void;
+  onDeleteGirviInterest?: (itemId: string, paymentId: string) => void;
+  onCloseGirviItem?: (itemId: string, closedAmountPaid: number, closedDate: string) => void;
+  onReopenGirviItem?: (itemId: string) => void;
+  onSetGirviReminder?: (itemId: string, reminderDate: string, reminderNote: string) => void;
+  schemeItems?: SchemeItem[];
+  focusSchemeItemId?: string | null;
+  onClearFocusSchemeItem?: () => void;
+  onSaveSchemeItem?: (item: SchemeItem) => void;
+  onDeleteSchemeItem?: (itemId: string) => void;
+  onAddSchemePayment?: (itemId: string, payment: SchemePayment) => void;
+  onDeleteSchemePayment?: (itemId: string, paymentId: string) => void;
+  onCloseSchemeItem?: (itemId: string, finalAmountPaid: number, closedDate: string) => void;
+  onReopenSchemeItem?: (itemId: string) => void;
+  onSetSchemeReminder?: (itemId: string, reminderDate: string, reminderNote: string) => void;
 }
 
 function matchesSearchScope(
@@ -162,6 +193,27 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onOpenReminder,
   onUpdateCustomer: _onUpdateCustomer,
   onViewHistory: _onViewHistory,
+  todayKey,
+  girviItems = [],
+  focusGirviItemId,
+  onClearFocusGirviItem,
+  onSaveGirviItem,
+  onDeleteGirviItem,
+  onAddGirviInterest,
+  onDeleteGirviInterest,
+  onCloseGirviItem,
+  onReopenGirviItem,
+  onSetGirviReminder,
+  schemeItems = [],
+  focusSchemeItemId,
+  onClearFocusSchemeItem,
+  onSaveSchemeItem,
+  onDeleteSchemeItem,
+  onAddSchemePayment,
+  onDeleteSchemePayment,
+  onCloseSchemeItem,
+  onReopenSchemeItem,
+  onSetSchemeReminder,
 }) => {
   const t = translations[language];
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -239,9 +291,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const active = document.activeElement;
         const tag = active?.tagName.toLowerCase();
-        if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+        if (
+          tag !== 'input' &&
+          tag !== 'textarea' &&
+          tag !== 'select' &&
+          searchInputRef.current
+        ) {
           e.preventDefault();
-          searchInputRef.current?.focus();
+          searchInputRef.current.focus();
         }
       }
     };
@@ -249,9 +306,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const [internalArchiveSubTab, setInternalArchiveSubTab] = useState<'archived' | 'secondary'>('archived');
+  const [internalArchiveSubTab, setInternalArchiveSubTab] = useState<ArchiveSubTab>('archived');
   const archiveSubTab = externalArchiveSubTab ?? internalArchiveSubTab;
-  const setArchiveSubTab = (tab: 'archived' | 'secondary') => {
+  const setArchiveSubTab = (tab: ArchiveSubTab) => {
     if (onArchiveSubTabChange) {
       onArchiveSubTabChange(tab);
     } else {
@@ -264,18 +321,37 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     [customers]
   );
 
-  const secondaryListCount = useMemo(
-    () => customers.filter((c) => Boolean(c.isSecondaryList) && !c.isArchived).length,
-    [customers]
-  );
+  const [dailyAccountsCount, setDailyAccountsCount] = useState(0);
 
+  useEffect(() => {
+    if (!isArchiveView) return;
+    let active = true;
+    getDailyAccountsCustomerCount()
+      .then((count) => {
+        if (active) setDailyAccountsCount(count);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isArchiveView]);
+
+  const isArchivedOnlyTab = isArchiveView && archiveSubTab === 'archived';
   const isSecondaryArchiveTab = isArchiveView && archiveSubTab === 'secondary';
+  const isGirviArchiveTab = isArchiveView && archiveSubTab === 'girvi';
+  const isSchemeArchiveTab = isArchiveView && archiveSubTab === 'scheme';
+  const hideCustomerSearchBar =
+    isGirviArchiveTab || isSchemeArchiveTab || isSecondaryArchiveTab;
+  const resolvedTodayKey = todayKey || new Date().toISOString().slice(0, 10);
 
   const scopedCustomers = useMemo(
     () =>
       customers.filter((c) => {
         if (!isArchiveView) {
           return !c.isArchived && !c.isSecondaryList;
+        }
+        if (archiveSubTab === 'girvi' || archiveSubTab === 'scheme') {
+          return false;
         }
         if (archiveSubTab === 'secondary') {
           return Boolean(c.isSecondaryList) && !c.isArchived;
@@ -523,7 +599,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {isArchiveView && !isSecondaryArchiveTab && (
+            {isArchivedOnlyTab && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -722,7 +798,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           )}
 
           <div className="flex items-center gap-1 shrink-0">
-            {isArchiveView && !isSecondaryArchiveTab && (
+            {isArchivedOnlyTab && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -848,7 +924,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
         {/* Right Actions */}
         <div className="flex items-center gap-1 shrink-0">
-          {isArchiveView && !isSecondaryArchiveTab && (
+          {isArchivedOnlyTab && (
             <button
               type="button"
               onClick={(e) => {
@@ -941,154 +1017,273 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
   return (
     <div className="pb-28 relative space-y-2.5">
-      {/* Sticky Top Customer Search Bar (Original ColorNote Style) */}
+      {/* Sticky Top Customer Search Bar (hidden on Girvi & Scheme tabs which have their own lookup bar) */}
       <div
         data-no-tab-swipe
-        className="sticky top-0 z-20 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md pt-2.5 pb-2 -mx-3 px-3 sm:-mx-5 sm:px-5 border-b border-slate-200/80 dark:border-slate-800/80"
+        className="sticky top-0 z-20 bg-[#FCEEF2]/95 dark:bg-slate-950/95 backdrop-blur-md pt-2.5 pb-2 -mx-3 px-3 sm:-mx-5 sm:px-5 border-b border-[#F4D3DF] dark:border-slate-800/80 space-y-2"
       >
-        <SearchCustomerPreview
-          query={searchQuery}
-          matches={[...filteredCustomers, ...archivedSearchMatches]}
-          language={language}
-          onSelectCustomer={onSelectCustomer}
-        />
+        {!hideCustomerSearchBar && (
+          <>
+            <SearchCustomerPreview
+              query={searchQuery}
+              matches={[...filteredCustomers, ...archivedSearchMatches]}
+              language={language}
+              onSelectCustomer={onSelectCustomer}
+            />
 
-        <div
-          onClick={() => searchInputRef.current?.focus()}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 min-h-[50px] bg-white dark:bg-slate-900 border-2 border-slate-200/90 dark:border-slate-700/90 rounded-2xl shadow-sm focus-within:border-amber-500 dark:focus-within:border-amber-400 focus-within:ring-4 focus-within:ring-amber-500/15 transition-all cursor-text"
-        >
-          <span className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-slate-800 text-amber-800 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Search className="w-4 h-4 stroke-[2.5]" />
-          </span>
-
-          <input
-            ref={searchInputRef}
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={activeSearchPlaceholder}
-            aria-label={activeSearchPlaceholder}
-            autoComplete="off"
-            spellCheck={false}
-            className="flex-1 min-w-0 bg-transparent py-1.5 text-[15px] font-semibold text-slate-900 dark:text-white placeholder:font-medium placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
-          />
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <SyncStatusBadge status={syncStatus} language={language} />
-
-            {isSearching ? (
-              <>
-                <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-xl bg-amber-500 text-slate-950 tabular-nums">
-                  {totalMatchesCount}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSearchQuery('');
-                    searchInputRef.current?.focus();
-                  }}
-                  className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors"
-                  title={language === 'te' ? 'క్లియర్' : 'Clear'}
-                  aria-label={language === 'te' ? 'క్లియర్' : 'Clear'}
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </>
-            ) : (
-              <>
-                <kbd className="hidden sm:inline-flex items-center justify-center px-2 py-0.5 text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md">
-                  /
-                </kbd>
-                <span
-                  className="font-mono text-[11px] font-extrabold px-2 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums"
-                  title={isArchiveView ? t.archivedCustomers : t.customers}
-                >
-                  {selectedColorFilter !== 'all' || onlyFollowups
-                    ? `${filteredCustomers.length}/${scopedCustomers.length}`
-                    : scopedCustomers.length}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Archive Sub-Tabs: Archived Customers vs Separate Customer List */}
-      {isArchiveView && (
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/80 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setArchiveSubTab('archived')}
-              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
-                archiveSubTab === 'archived'
-                  ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
+            <div
+              onClick={() => searchInputRef.current?.focus()}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 min-h-[50px] bg-white dark:bg-slate-900 border-2 border-slate-200/90 dark:border-slate-700/90 rounded-2xl shadow-sm focus-within:border-amber-500 dark:focus-within:border-amber-400 focus-within:ring-4 focus-within:ring-amber-500/15 transition-all cursor-text"
             >
-              <Archive className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {language === 'te' ? 'ఆర్కైవ్' : 'Archived'}
+              <span className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-slate-800 text-amber-800 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Search className="w-4 h-4 stroke-[2.5]" />
               </span>
-              <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums">
-                {archivedOnlyCount}
-              </span>
-            </button>
 
-            <button
-              type="button"
-              onClick={() => setArchiveSubTab('secondary')}
-              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
-                archiveSubTab === 'secondary'
-                  ? 'bg-slate-900 dark:bg-amber-400 text-amber-300 dark:text-slate-950 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {language === 'te' ? 'ప్రత్యేక లిస్ట్' : 'Separate List'}
-              </span>
-              <span
-                className={`font-mono text-[11px] px-1.5 py-0.5 rounded-md tabular-nums ${
-                  archiveSubTab === 'secondary'
-                    ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
-                    : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                {secondaryListCount}
-              </span>
-            </button>
-          </div>
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={activeSearchPlaceholder}
+                aria-label={activeSearchPlaceholder}
+                autoComplete="off"
+                spellCheck={false}
+                className="flex-1 min-w-0 bg-transparent py-1.5 text-[15px] font-semibold text-slate-900 dark:text-white placeholder:font-medium placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
+              />
 
-          {isSecondaryArchiveTab && (
-            <div className="bg-amber-50/90 dark:bg-slate-900 border border-amber-200/90 dark:border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                  {language === 'te'
-                    ? 'ప్రత్యేక కస్టమర్ జాబితా'
-                    : 'Separate Customer List'}
-                </p>
-                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400 truncate">
-                  {language === 'te'
-                    ? 'ప్రధాన జాబితా & ఈరోజు లిస్ట్‌కు వేరుగా ఉంటుంది'
-                    : 'Kept separate from main list & daily queue'}
-                </p>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <SyncStatusBadge status={syncStatus} language={language} />
+
+                {isSearching ? (
+                  <>
+                    <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-xl bg-amber-500 text-slate-950 tabular-nums">
+                      {totalMatchesCount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSearchQuery('');
+                        searchInputRef.current?.focus();
+                      }}
+                      className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors"
+                      title={language === 'te' ? 'క్లియర్' : 'Clear'}
+                      aria-label={language === 'te' ? 'క్లియర్' : 'Clear'}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <kbd className="hidden sm:inline-flex items-center justify-center px-2 py-0.5 text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md">
+                      /
+                    </kbd>
+                    <span
+                      className="font-mono text-[11px] font-extrabold px-2 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums"
+                      title={isArchiveView ? t.archivedCustomers : t.customers}
+                    >
+                      {selectedColorFilter !== 'all' || onlyFollowups
+                        ? `${filteredCustomers.length}/${scopedCustomers.length}`
+                        : scopedCustomers.length}
+                    </span>
+                  </>
+                )}
               </div>
+            </div>
+          </>
+        )}
+
+        {/* Archive Sub-Tabs: Archived, Separate List, Girvi List, Scheme List */}
+        {isArchiveView && (
+          <div className="flex items-center gap-1.5">
+            <div className="flex-1 grid grid-cols-4 gap-1 sm:gap-1.5 p-1 bg-slate-200/80 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
               <button
                 type="button"
-                onClick={onAddNewCustomer}
-                className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all shrink-0 min-h-[38px]"
+                onClick={() => setArchiveSubTab('archived')}
+                className={`py-1.5 sm:py-2 px-1 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-extrabold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all min-h-[42px] sm:min-h-[40px] min-w-0 ${
+                  archiveSubTab === 'archived'
+                    ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
               >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>{language === 'te' ? 'చేర్చండి' : 'Add Customer'}</span>
+                <span className="flex items-center gap-1">
+                  <Archive className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden font-mono text-[10px] px-1 py-0 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums">
+                    {archivedOnlyCount}
+                  </span>
+                </span>
+                <span className="truncate max-w-full leading-tight">
+                  {language === 'te' ? 'ఆర్కైవ్' : 'Archived'}
+                </span>
+                <span className="hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums shrink-0">
+                  {archivedOnlyCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setArchiveSubTab('secondary')}
+                className={`py-1.5 sm:py-2 px-1 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-extrabold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all min-h-[42px] sm:min-h-[40px] min-w-0 ${
+                  archiveSubTab === 'secondary'
+                    ? 'bg-slate-900 dark:bg-amber-400 text-amber-300 dark:text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1">
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span
+                    className={`sm:hidden font-mono text-[10px] px-1 py-0 rounded tabular-nums ${
+                      archiveSubTab === 'secondary'
+                        ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {dailyAccountsCount}
+                  </span>
+                </span>
+                <span className="truncate max-w-full leading-tight">
+                  {language === 'te' ? 'ఖాతాలు' : 'Accounts'}
+                </span>
+                <span
+                  className={`hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                    archiveSubTab === 'secondary'
+                      ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {dailyAccountsCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setArchiveSubTab('girvi')}
+                className={`py-1.5 sm:py-2 px-1 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-extrabold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all min-h-[42px] sm:min-h-[40px] min-w-0 ${
+                  archiveSubTab === 'girvi'
+                    ? 'bg-slate-900 dark:bg-amber-400 text-amber-300 dark:text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1">
+                  <Landmark className="w-3.5 h-3.5 shrink-0" />
+                  <span
+                    className={`sm:hidden font-mono text-[10px] px-1 py-0 rounded tabular-nums ${
+                      archiveSubTab === 'girvi'
+                        ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {girviItems.length}
+                  </span>
+                </span>
+                <span className="truncate max-w-full leading-tight">
+                  {language === 'te' ? 'గిర్వీ' : 'Girvi'}
+                </span>
+                <span
+                  className={`hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                    archiveSubTab === 'girvi'
+                      ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {girviItems.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setArchiveSubTab('scheme')}
+                className={`py-1.5 sm:py-2 px-1 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-extrabold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all min-h-[42px] sm:min-h-[40px] min-w-0 ${
+                  archiveSubTab === 'scheme'
+                    ? 'bg-slate-900 dark:bg-amber-400 text-amber-300 dark:text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1">
+                  <PiggyBank className="w-3.5 h-3.5 shrink-0" />
+                  <span
+                    className={`sm:hidden font-mono text-[10px] px-1 py-0 rounded tabular-nums ${
+                      archiveSubTab === 'scheme'
+                        ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {schemeItems.length}
+                  </span>
+                </span>
+                <span className="truncate max-w-full leading-tight">
+                  {language === 'te' ? 'స్కీమ్' : 'Scheme'}
+                </span>
+                <span
+                  className={`hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                    archiveSubTab === 'scheme'
+                      ? 'bg-amber-400/20 dark:bg-slate-950/15 text-amber-200 dark:text-slate-950'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {schemeItems.length}
+                </span>
               </button>
             </div>
-          )}
-        </div>
-      )}
 
-      {/* Customer Tiles Rendering (List, 2-Column ColorNote Grid, or Compact View) */}
+            {hideCustomerSearchBar && syncStatus !== 'idle' && (
+              <div className="shrink-0">
+                <SyncStatusBadge status={syncStatus} language={language} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Daily Customer Accounts (replaces Separate List), Girvi List, Scheme List, OR Customer Tiles */}
+      {isSecondaryArchiveTab ? (
+        <DailyAccountsView
+          language={language}
+          todayKey={resolvedTodayKey}
+          onCountChange={setDailyAccountsCount}
+        />
+      ) : isGirviArchiveTab ? (
+        <GirviListView
+          items={girviItems}
+          language={language}
+          todayKey={resolvedTodayKey}
+          focusItemId={focusGirviItemId}
+          onClearFocusItem={onClearFocusGirviItem}
+          onSaveItem={(item) => onSaveGirviItem?.(item)}
+          onDeleteItem={(itemId) => onDeleteGirviItem?.(itemId)}
+          onAddInterestPayment={(itemId, payment) =>
+            onAddGirviInterest?.(itemId, payment)
+          }
+          onDeleteInterestPayment={(itemId, paymentId) =>
+            onDeleteGirviInterest?.(itemId, paymentId)
+          }
+          onCloseItem={(itemId, closedAmountPaid, closedDate) =>
+            onCloseGirviItem?.(itemId, closedAmountPaid, closedDate)
+          }
+          onReopenItem={(itemId) => onReopenGirviItem?.(itemId)}
+          onSetReminder={onSetGirviReminder}
+        />
+      ) : isSchemeArchiveTab ? (
+        <SchemeListView
+          items={schemeItems}
+          customers={customers}
+          language={language}
+          todayKey={resolvedTodayKey}
+          focusItemId={focusSchemeItemId}
+          onClearFocusItem={onClearFocusSchemeItem}
+          onSaveItem={(item) => onSaveSchemeItem?.(item)}
+          onDeleteItem={(itemId) => onDeleteSchemeItem?.(itemId)}
+          onAddPayment={(itemId, payment) => onAddSchemePayment?.(itemId, payment)}
+          onDeletePayment={(itemId, paymentId) =>
+            onDeleteSchemePayment?.(itemId, paymentId)
+          }
+          onCloseItem={(itemId, finalAmountPaid, closedDate) =>
+            onCloseSchemeItem?.(itemId, finalAmountPaid, closedDate)
+          }
+          onReopenItem={(itemId) => onReopenSchemeItem?.(itemId)}
+          onSetReminder={onSetSchemeReminder}
+        />
+      ) : (
       <div>
         {filteredCustomers.length === 0 && archivedSearchMatches.length === 0 ? (
           isSearching ? (
@@ -1096,12 +1291,6 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="search"
               language={language}
               searchQuery={searchQuery}
-              onAction={onAddNewCustomer}
-            />
-          ) : isSecondaryArchiveTab ? (
-            <EmptyState
-              type="secondary_list"
-              language={language}
               onAction={onAddNewCustomer}
             />
           ) : isArchiveView ? (
@@ -1150,6 +1339,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

@@ -1,3 +1,7 @@
+import { Capacitor } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+
 export type DownloadMethod =
   | 'capacitor-share'
   | 'capacitor-documents'
@@ -18,35 +22,9 @@ export interface DownloadResult {
   errorMessage?: string;
 }
 
-interface CapacitorFilesystemPlugin {
-  writeFile(options: {
-    path: string;
-    data: string;
-    directory?: string;
-    encoding?: string;
-    recursive?: boolean;
-  }): Promise<{ uri: string }>;
-}
-
-interface CapacitorSharePlugin {
-  share(options: {
-    title?: string;
-    text?: string;
-    url?: string;
-    files?: string[];
-    dialogTitle?: string;
-  }): Promise<{ activityType?: string }>;
-}
-
-interface CapacitorGlobal {
-  isNativePlatform?: () => boolean;
-  getPlatform?: () => string;
-  isPluginAvailable?: (name: string) => boolean;
-  registerPlugin?: <T>(name: string) => T;
-  Plugins?: {
-    Filesystem?: CapacitorFilesystemPlugin;
-    Share?: CapacitorSharePlugin;
-  };
+export interface DownloadOptions {
+  /** Prefer native share sheet (useful on mobile browsers / in-app browsers where <a download> is blocked). */
+  preferShare?: boolean;
 }
 
 interface AndroidFileBridge {
@@ -55,16 +33,39 @@ interface AndroidFileBridge {
   downloadFile?: (filename: string, mimeType: string, base64Data: string) => void;
 }
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  const arrayBuffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(arrayBuffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...chunk);
+function sanitizeFilename(filename: string): string {
+  const cleaned = filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  return cleaned.length > 0 ? cleaned : `export_${Date.now()}`;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return blob.arrayBuffer().then((arrayBuffer) => {
+      const bytes = new Uint8Array(arrayBuffer);
+      const chunkSize = 0x8000;
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const chunk = bytes.subarray(i, i + chunkSize);
+        binary += String.fromCharCode(...chunk);
+      }
+      return btoa(binary);
+    });
   }
-  return btoa(binary);
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx >= 0) {
+        resolve(result.slice(commaIdx + 1));
+      } else {
+        reject(new Error('Failed to encode file data'));
+      }
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to read file data'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function isUserCancelError(err: unknown): boolean {
@@ -81,33 +82,31 @@ function isUserCancelError(err: unknown): boolean {
   );
 }
 
-function getCapacitorPlugin<T>(
-  cap: CapacitorGlobal | undefined,
-  name: 'Filesystem' | 'Share'
-): T | undefined {
-  if (!cap) return undefined;
-  const existing = cap.Plugins?.[name] as T | undefined;
-  if (existing) return existing;
-  if (cap.isPluginAvailable?.(name) && typeof cap.registerPlugin === 'function') {
-    try {
-      return cap.registerPlugin<T>(name);
-    } catch {
-      return undefined;
-    }
+function isNativeCapacitorApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
   }
-  return undefined;
+}
+
+export function canUseNativeOrWebShare(): boolean {
+  if (isNativeCapacitorApp()) return true;
+  if (typeof navigator === 'undefined') return false;
+  return typeof navigator.share === 'function' && typeof File === 'function';
 }
 
 export async function downloadFileBlob(
   blob: Blob,
   filename: string,
-  mimeType?: string
+  mimeType?: string,
+  options?: DownloadOptions
 ): Promise<DownloadResult> {
+  const safeFilename = sanitizeFilename(filename);
   const effectiveMime =
     mimeType || blob.type || 'application/octet-stream';
 
   const win = window as unknown as {
-    Capacitor?: CapacitorGlobal;
     AndroidAPI?: AndroidFileBridge;
   };
 
@@ -120,11 +119,11 @@ export async function downloadFileBlob(
   if (typeof bridgeFn === 'function') {
     try {
       const base64Data = await blobToBase64(blob);
-      bridgeFn.call(androidBridge, filename, effectiveMime, base64Data);
+      bridgeFn.call(androidBridge, safeFilename, effectiveMime, base64Data);
       return {
         ok: true,
         method: 'android-bridge',
-        savedLocation: filename,
+        savedLocation: safeFilename,
       };
     } catch (err) {
       return {
@@ -135,150 +134,133 @@ export async function downloadFileBlob(
     }
   }
 
-  // 2. Capacitor Native (Android / iOS APK)
-  const cap = win.Capacitor;
-  const isCapacitorNative = Boolean(cap?.isNativePlatform?.());
+  // 2. Capacitor Native (Android / iOS APK) using direct Capacitor 8 plugin imports
+  if (isNativeCapacitorApp()) {
+    try {
+      const base64Data = await blobToBase64(blob);
 
-  if (isCapacitorNative) {
-    const fs = getCapacitorPlugin<CapacitorFilesystemPlugin>(cap, 'Filesystem');
-    const sharePlugin = getCapacitorPlugin<CapacitorSharePlugin>(cap, 'Share');
+      // Write to Cache first: always writable on Android 7–16 without runtime storage permissions
+      const cached = await Filesystem.writeFile({
+        path: safeFilename,
+        data: base64Data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
 
-    if (fs) {
-      try {
-        const base64Data = await blobToBase64(blob);
-        let savedToDocsPath: string | undefined;
+      const fileUri = cached.uri;
 
-        // Try saving a persistent copy into Documents/HaniCRM
+      // Open native Share sheet with ONLY `files` (do NOT mix `text` + `url` + `files` on Android SharePlugin v8)
+      if (fileUri) {
         try {
-          await fs.writeFile({
-            path: `HaniCRM/${filename}`,
-            data: base64Data,
-            directory: 'DOCUMENTS',
-            recursive: true,
+          await Share.share({
+            title: safeFilename,
+            files: [fileUri],
+            dialogTitle: safeFilename,
           });
-          savedToDocsPath = `Documents/HaniCRM/${filename}`;
-        } catch {
-          // Some Android versions restrict DOCUMENTS without legacy permission; CACHE + Share still works
-        }
-
-        if (sharePlugin) {
-          const cached = await fs.writeFile({
-            path: filename,
-            data: base64Data,
-            directory: 'CACHE',
-            recursive: true,
-          });
-          try {
-            await sharePlugin.share({
-              title: filename,
-              text: filename,
-              url: cached.uri,
-              files: [cached.uri],
-              dialogTitle: filename,
-            });
-            return {
-              ok: true,
-              method: 'capacitor-share',
-              savedLocation: savedToDocsPath || filename,
-            };
-          } catch (shareErr) {
-            if (isUserCancelError(shareErr)) {
-              if (savedToDocsPath) {
-                return {
-                  ok: true,
-                  method: 'capacitor-documents',
-                  savedLocation: savedToDocsPath,
-                };
-              }
-              return { ok: false, reason: 'cancelled' };
-            }
-            if (savedToDocsPath) {
-              return {
-                ok: true,
-                method: 'capacitor-documents',
-                savedLocation: savedToDocsPath,
-              };
-            }
-            throw shareErr;
-          }
-        }
-
-        if (savedToDocsPath) {
           return {
             ok: true,
-            method: 'capacitor-documents',
-            savedLocation: savedToDocsPath,
+            method: 'capacitor-share',
+            savedLocation: safeFilename,
           };
+        } catch (shareErr) {
+          if (isUserCancelError(shareErr)) {
+            return { ok: false, reason: 'cancelled' };
+          }
+          // Fall through to try saving a persistent copy in Documents
         }
-      } catch (err) {
+      }
+
+      // Fallback: save copy inside Documents/HaniCRM
+      try {
+        await Filesystem.writeFile({
+          path: `HaniCRM/${safeFilename}`,
+          data: base64Data,
+          directory: Directory.Documents,
+          recursive: true,
+        });
+        return {
+          ok: true,
+          method: 'capacitor-documents',
+          savedLocation: `Documents/HaniCRM/${safeFilename}`,
+        };
+      } catch (docErr) {
         return {
           ok: false,
           reason: 'error',
-          errorMessage: err instanceof Error ? err.message : String(err),
+          errorMessage: docErr instanceof Error ? docErr.message : String(docErr),
         };
       }
+    } catch (err) {
+      return {
+        ok: false,
+        reason: 'error',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
-  // 3. Web Share API with File (works in modern Android WebView & standalone mobile PWAs)
+  // 3. Web Share API with File (synchronously before any await to preserve mobile user gesture)
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   const isAndroidWebView = /; wv\b/i.test(ua);
+  const isIosDevice =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (typeof navigator !== 'undefined' &&
+      navigator.platform === 'MacIntel' &&
+      navigator.maxTouchPoints > 1);
   const isStandalonePwa =
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true);
 
+  const shouldTryWebShare =
+    Boolean(options?.preferShare) ||
+    isAndroidWebView ||
+    isIosDevice ||
+    isStandalonePwa;
+
   if (
-    (isCapacitorNative || isAndroidWebView || isStandalonePwa) &&
+    shouldTryWebShare &&
     typeof navigator !== 'undefined' &&
     typeof navigator.share === 'function' &&
     typeof File === 'function'
   ) {
     try {
-      const file = new File([blob], filename, { type: effectiveMime });
+      const file = new File([blob], safeFilename, { type: effectiveMime });
       const canShareFiles =
         typeof navigator.canShare === 'function'
           ? navigator.canShare({ files: [file] })
-          : false;
+          : true;
       if (canShareFiles) {
         await navigator.share({
           files: [file],
-          title: filename,
+          title: safeFilename,
         });
         return {
           ok: true,
           method: 'web-share',
-          savedLocation: filename,
+          savedLocation: safeFilename,
         };
       }
     } catch (err) {
       if (isUserCancelError(err)) {
         return { ok: false, reason: 'cancelled' };
       }
-      // Fall through to check native APK status / browser download
+      // Fall through to standard browser download
     }
   }
 
-  // Inside Capacitor APK without Filesystem plugin or Web Share support, <a download> on blob: silently does nothing
-  if (isCapacitorNative) {
-    return {
-      ok: false,
-      reason: 'apk_plugin_missing',
-    };
-  }
-
-  // 4. Standard Browser Download (Desktop Chrome/Safari/Firefox, Android Chrome, TWA)
+  // 4. Standard Browser Download (Desktop browsers, Android Chrome, TWA)
   try {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = filename;
+    link.download = safeFilename;
     link.rel = 'noopener';
     link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
 
-    // Delay cleanup so Android Chrome & mobile DownloadManager can read the Blob URL before it is revoked
+    // Keep Blob URL alive long enough for Android Chrome DownloadManager to read it
     window.setTimeout(() => {
       if (link.parentNode) {
         link.parentNode.removeChild(link);
@@ -289,7 +271,7 @@ export async function downloadFileBlob(
     return {
       ok: true,
       method: 'browser-download',
-      savedLocation: filename,
+      savedLocation: safeFilename,
     };
   } catch (err) {
     return {
@@ -312,7 +294,8 @@ export function getDownloadErrorMessage(
       : 'Android APK needs @capacitor/filesystem & @capacitor/share plugins to save files. Rebuild APK with those plugins, or download in Chrome.';
   }
   return language === 'te'
-    ? 'ఫైల్ డౌన్‌లోడ్ విఫలమైంది'
+    ? result.errorMessage
+      ? `ఫైల్ డౌన్‌లోడ్ విఫలమైంది: ${result.errorMessage}`
+      : 'ఫైల్ డౌన్‌లోడ్ విఫలమైంది'
     : result.errorMessage || 'File download failed';
 }
-

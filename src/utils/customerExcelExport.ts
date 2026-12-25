@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { CallOutcome, Customer, Language } from '../types';
 import { getCategoryLabel, normalizeCustomerCategory } from './customerCategories';
-import { downloadFileBlob, DownloadResult } from './fileDownload';
+import { downloadFileBlob, DownloadOptions, DownloadResult } from './fileDownload';
 
 function formatDateTime(iso: string | null | undefined, language: Language): string {
   if (!iso) return '';
@@ -48,7 +48,8 @@ function formatOutcome(outcome: CallOutcome, language: Language): string {
 export async function exportCustomersToExcel(
   customers: Customer[],
   language: Language,
-  fileNamePrefix = 'customers_export'
+  fileNamePrefix = 'customers_export',
+  options?: DownloadOptions
 ): Promise<DownloadResult> {
   const isTe = language === 'te';
 
@@ -179,8 +180,12 @@ export async function exportCustomersToExcel(
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
   const mimeType =
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  const blob = new Blob([buffer], { type: mimeType });
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const blob = new Blob([new Uint8Array(buffer)], { type: mimeType });
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(now.getDate()).padStart(2, '0')}`;
   const filename = `${fileNamePrefix}_${dateStr}.xlsx`;
-  return downloadFileBlob(blob, filename, mimeType);
+  return downloadFileBlob(blob, filename, mimeType, options);
 }

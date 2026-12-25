@@ -10,7 +10,10 @@ export type ActiveTab =
   | 'archive'
   | 'settings';
 
+export type ArchiveSubTab = 'archived' | 'secondary' | 'girvi' | 'scheme';
+
 export type ColorNoteColor =
+  | 'white'
   | 'yellow'
   | 'green'
   | 'blue'
@@ -133,6 +136,65 @@ export interface DailyBalanceEntry {
   updatedAt: string; // ISO string
 }
 
+export interface GirviInterestPayment {
+  id: string;
+  amount: number; // Positive interest amount paid
+  paidDate: string; // 'YYYY-MM-DD'
+  note: string; // Optional month/receipt note
+  createdAt: string; // ISO string
+}
+
+export interface GirviItem {
+  id: string; // e.g., 'girvi_173...'
+  serialNumber: string; // e.g., '1' or 'G-001'
+  name: string; // Customer name
+  mobile?: string; // Optional customer mobile number
+  address: string; // Customer address
+  amount: number; // Principal amount taken
+  interestRate?: number; // Monthly interest rate in rupees per ₹100 (default 2)
+  takenDate: string; // 'YYYY-MM-DD' (Amount Taken Date)
+  dueDayOfMonth: number; // 1..31 (Due date for every month)
+  interestPayments: GirviInterestPayment[];
+  isClosed: boolean; // True once principal amount is paid back & closed
+  closedDate: string; // 'YYYY-MM-DD' or ''
+  closedAmountPaid: number; // Principal paid back on close (0 when open)
+  notes?: string; // Optional short ornament/item note
+  reminderDate?: string; // 'YYYY-MM-DD' promised payment reminder date or ''
+  reminderNote?: string; // Optional reminder note
+  createdAt: string; // ISO string
+  updatedAt: string; // ISO string
+}
+
+export interface SchemePayment {
+  id: string;
+  monthNumber: number; // 1..totalMonths (committed month slot)
+  amount: number; // Flexible positive amount paid
+  paidDate: string; // 'YYYY-MM-DD'
+  note: string; // Optional payment note
+  createdAt: string; // ISO string
+}
+
+export interface SchemeItem {
+  id: string; // e.g., 'scheme_173...'
+  schemeId: string; // e.g., 'S-1' or '1'
+  customerId: string; // Optional customer ID / account number
+  customerName: string; // Customer name
+  mobile?: string; // Optional customer mobile number
+  address: string; // Customer address
+  monthlyInstallment: number; // Optional planned/suggested monthly amount (>= 0; actual payments are flexible)
+  totalMonths: number; // Committed number of months (1..120)
+  startDate: string; // 'YYYY-MM-DD'
+  payments: SchemePayment[];
+  isClosed: boolean;
+  closedDate: string; // 'YYYY-MM-DD' or ''
+  finalAmountPaid: number; // Final settled amount when closed (0 when open)
+  notes?: string;
+  reminderDate?: string; // 'YYYY-MM-DD' promised payment reminder date or ''
+  reminderNote?: string; // Optional reminder note
+  createdAt: string; // ISO string
+  updatedAt: string; // ISO string
+}
+
 export interface FullDatabaseBackup {
   schemaVersion: number;
   app: string;
@@ -142,12 +204,16 @@ export interface FullDatabaseBackup {
     ledgerEntries: number;
     dueListItems: number;
     dailyBalanceEntries?: number;
+    girviItems?: number;
+    schemeItems?: number;
     dailyQueue: number;
   };
   customers: Customer[];
   ledgerEntries: LedgerEntry[];
   dueListItems: DueListItem[];
   dailyBalanceEntries?: DailyBalanceEntry[];
+  girviItems?: GirviItem[];
+  schemeItems?: SchemeItem[];
   dailyQueue: DailyCallQueue;
   settings: ShopSettings;
   uiPreferences?: {

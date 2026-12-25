@@ -23,9 +23,9 @@ interface BottomNavProps {
 
 export const TAB_ORDER: ActiveTab[] = [
   'customers',
+  'archive',
   'today20',
   'calendar',
-  'archive',
   'settings',
 ];
 
@@ -58,6 +58,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       Icon: Users,
     },
     {
+      id: 'archive',
+      label: t.archive,
+      badgeText: archivedCount > 0 ? String(archivedCount) : null,
+      Icon: Archive,
+    },
+    {
       id: 'today20',
       label: todayLabel,
       badgeText: todayTotalCount > 0 ? String(todayTotalCount) : null,
@@ -70,12 +76,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       Icon: CalendarDays,
     },
     {
-      id: 'archive',
-      label: t.archive,
-      badgeText: archivedCount > 0 ? String(archivedCount) : null,
-      Icon: Archive,
-    },
-    {
       id: 'settings',
       label: t.settings,
       badgeText: null,
@@ -86,7 +86,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <nav
       data-no-tab-swipe="true"
-      className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+      className="fixed bottom-0 inset-x-0 z-30 bg-[#FDF4F7]/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-[#F4D3DF] dark:border-slate-800 pb-safe"
     >
       <div className="max-w-3xl mx-auto grid grid-cols-5 items-center h-16 px-1 gap-0.5">
         {navItems.map(({ id, label, badgeText, Icon }) => {

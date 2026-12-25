@@ -332,7 +332,7 @@ export async function exportLedgerSheetToExcel(
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
   const mimeType =
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  const blob = new Blob([buffer], { type: mimeType });
+  const blob = new Blob([new Uint8Array(buffer)], { type: mimeType });
   const dateStr = new Date().toISOString().slice(0, 10);
   return downloadFileBlob(blob, `${filePrefix}_${dateStr}.xlsx`, mimeType);
 }

@@ -24,17 +24,22 @@ import {
   DailyBalanceEntry,
   DailyCallQueue,
   DueListItem,
+  GirviInterestPayment,
+  GirviItem,
   InterestCalcMode,
   InterestRatePeriod,
   Language,
   LedgerEntry,
   LedgerEntryType,
+  SchemeItem,
+  SchemePayment,
   ShopSettings,
 } from '../types';
 import { clampDailyGoal, DEFAULT_SETTINGS } from './storage';
 import { normalizeCustomerCategory } from '../utils/customerCategories';
 
 const ALLOWED_COLORS = new Set<ColorNoteColor>([
+  'white',
   'yellow',
   'green',
   'blue',
@@ -1260,6 +1265,874 @@ export async function migrateLocalDailyBalanceToCloudIfEmpty(
         );
         const ref = doc(db, `${colPath}/${cleanId}`);
         batch.set(ref, buildDailyBalanceCreatePayload(entry, uid, cleanId));
+      }
+      await batch.commit();
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, colPath);
+    return false;
+  }
+}
+
+function sanitizeGirviInterestPayments(raw: unknown): GirviInterestPayment[] {
+  if (!Array.isArray(raw)) return [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const sanitized: GirviInterestPayment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Partial<GirviInterestPayment>;
+    const amtNum = Number(entry.amount);
+    if (!Number.isFinite(amtNum) || amtNum <= 0) continue;
+    const safeAmt = Math.min(1000000000, Math.round(amtNum * 100) / 100);
+    const safeDate =
+      typeof entry.paidDate === 'string' && DATE_KEY_REGEX.test(entry.paidDate)
+        ? entry.paidDate
+        : todayStr;
+    sanitized.push({
+      id: sanitizeFirestoreId(String(entry.id || `int_${sanitized.length + 1}`), 'int').slice(
+        0,
+        64
+      ),
+      amount: safeAmt,
+      paidDate: safeDate,
+      note: String(entry.note || '').slice(0, 200),
+      createdAt: String(entry.createdAt || new Date().toISOString()).slice(0, 64),
+    });
+    if (sanitized.length >= 240) break;
+  }
+  return sanitized;
+}
+
+function buildGirviMutableFields(item: GirviItem) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const safeSerial = String(item.serialNumber || '').trim().slice(0, 64) || '1';
+  const safeName = String(item.name || '').trim().slice(0, 120) || 'Customer';
+  const safeAddress = String(item.address || '').trim().slice(0, 300);
+  const numericAmount = Number(item.amount);
+  const safeAmount =
+    Number.isFinite(numericAmount) && numericAmount > 0
+      ? Math.min(1000000000, Math.round(numericAmount * 100) / 100)
+      : 1;
+  const hasRate =
+    typeof item.interestRate === 'number' ||
+    (typeof item.interestRate === 'string' && String(item.interestRate).trim() !== '');
+  const rawRate = hasRate ? Number(item.interestRate) : NaN;
+  const safeInterestRate =
+    Number.isFinite(rawRate) && rawRate >= 0
+      ? Math.min(100, Math.round(rawRate * 100) / 100)
+      : 2;
+  const safeTakenDate = DATE_KEY_REGEX.test(item.takenDate) ? item.takenDate : todayStr;
+  const fallbackDay = Math.min(31, Math.max(1, parseInt(safeTakenDate.slice(8, 10), 10) || 1));
+  const rawDueDay = Number(item.dueDayOfMonth);
+  const safeDueDay =
+    Number.isFinite(rawDueDay) && rawDueDay >= 1
+      ? Math.min(31, Math.max(1, Math.round(rawDueDay)))
+      : fallbackDay;
+  const isClosed = Boolean(item.isClosed);
+  const safeClosedDate = isClosed
+    ? DATE_KEY_REGEX.test(item.closedDate)
+      ? item.closedDate
+      : todayStr
+    : '';
+  const rawClosedAmt = Number(item.closedAmountPaid);
+  const safeClosedAmt = isClosed
+    ? Number.isFinite(rawClosedAmt) && rawClosedAmt >= 0
+      ? Math.min(1000000000, Math.round(rawClosedAmt * 100) / 100)
+      : safeAmount
+    : 0;
+
+  const safeMobile = String(item.mobile || '').trim().slice(0, 32);
+  const safeReminderDate =
+    typeof item.reminderDate === 'string' && DATE_KEY_REGEX.test(item.reminderDate)
+      ? item.reminderDate
+      : '';
+  const safeReminderNote = safeReminderDate ? String(item.reminderNote || '').trim().slice(0, 300) : '';
+
+  return {
+    serialNumber: safeSerial,
+    name: safeName,
+    mobile: safeMobile,
+    address: safeAddress,
+    amount: safeAmount,
+    interestRate: safeInterestRate,
+    takenDate: safeTakenDate,
+    dueDayOfMonth: safeDueDay,
+    interestPayments: sanitizeGirviInterestPayments(item.interestPayments),
+    isClosed,
+    closedDate: safeClosedDate,
+    closedAmountPaid: safeClosedAmt,
+    notes: String(item.notes || '').slice(0, 500),
+    reminderDate: safeReminderDate,
+    reminderNote: safeReminderNote,
+  };
+}
+
+function buildGirviCreatePayload(item: GirviItem, uid: string, cleanId: string) {
+  return {
+    id: cleanId,
+    ownerId: uid,
+    ...buildGirviMutableFields(item),
+    clientCreatedAt: String(item.createdAt || new Date().toISOString()).slice(0, 64),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function mapDocToGirviItem(id: string, data: Record<string, unknown>): GirviItem {
+  const createdIso = toIsoString(data.clientCreatedAt || data.createdAt);
+  const updatedIso = toIsoString(data.updatedAt, createdIso);
+  const takenDate =
+    typeof data.takenDate === 'string' && DATE_KEY_REGEX.test(data.takenDate)
+      ? data.takenDate
+      : createdIso.slice(0, 10);
+  const fallbackDay = Math.min(31, Math.max(1, parseInt(takenDate.slice(8, 10), 10) || 1));
+  const rawDueDay = Number(data.dueDayOfMonth);
+  const dueDayOfMonth =
+    Number.isFinite(rawDueDay) && rawDueDay >= 1
+      ? Math.min(31, Math.max(1, Math.round(rawDueDay)))
+      : fallbackDay;
+  const amountNum = Number(data.amount);
+  const amount = Number.isFinite(amountNum) && amountNum > 0 ? amountNum : 0;
+  const hasRate =
+    typeof data.interestRate === 'number' ||
+    (typeof data.interestRate === 'string' && String(data.interestRate).trim() !== '');
+  const rawRate = hasRate ? Number(data.interestRate) : NaN;
+  const interestRate =
+    Number.isFinite(rawRate) && rawRate >= 0
+      ? Math.min(100, Math.round(rawRate * 100) / 100)
+      : 2;
+  const isClosed = Boolean(data.isClosed);
+  const closedDate =
+    isClosed && typeof data.closedDate === 'string' && DATE_KEY_REGEX.test(data.closedDate)
+      ? data.closedDate
+      : isClosed
+      ? takenDate
+      : '';
+  const closedAmtNum = Number(data.closedAmountPaid);
+  const closedAmountPaid = isClosed
+    ? Number.isFinite(closedAmtNum) && closedAmtNum >= 0
+      ? closedAmtNum
+      : amount
+    : 0;
+
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : id,
+    serialNumber:
+      typeof data.serialNumber === 'string' && data.serialNumber.trim()
+        ? data.serialNumber.trim()
+        : '1',
+    name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'Customer',
+    mobile: typeof data.mobile === 'string' ? data.mobile.trim().slice(0, 32) : '',
+    address: typeof data.address === 'string' ? data.address : '',
+    amount,
+    interestRate,
+    takenDate,
+    dueDayOfMonth,
+    interestPayments: sanitizeGirviInterestPayments(data.interestPayments),
+    isClosed,
+    closedDate,
+    closedAmountPaid,
+    notes: typeof data.notes === 'string' ? data.notes : '',
+    reminderDate:
+      typeof data.reminderDate === 'string' && DATE_KEY_REGEX.test(data.reminderDate)
+        ? data.reminderDate
+        : '',
+    reminderNote: typeof data.reminderNote === 'string' ? data.reminderNote.slice(0, 300) : '',
+    createdAt: createdIso,
+    updatedAt: updatedIso,
+  };
+}
+
+export function subscribeUserGirviItems(
+  uid: string,
+  onData: (items: GirviItem[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = `users/${uid}/girviItems`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(500));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => mapDocToGirviItem(d.id, d.data() as Record<string, unknown>))
+        .filter((item) => item.amount > 0);
+      list.sort((a, b) => {
+        if (a.isClosed !== b.isClosed) return a.isClosed ? 1 : -1;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+      onData(list);
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertGirviItemInCloud(
+  uid: string,
+  item: GirviItem,
+  knownExistingIds?: Set<string>
+): Promise<void> {
+  const cleanId = sanitizeFirestoreId(item.id, 'girvi');
+  const path = `users/${uid}/girviItems/${cleanId}`;
+  const docRef = doc(db, path);
+  const mutableFields = buildGirviMutableFields(item);
+
+  if (knownExistingIds?.has(cleanId)) {
+    try {
+      await updateDoc(docRef, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== 'not-found') {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    }
+  }
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, buildGirviCreatePayload(item, uid, cleanId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function closeGirviItemInCloud(
+  uid: string,
+  itemId: string,
+  closedAmountPaid: number,
+  closedDate: string
+): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'girvi');
+  const path = `users/${uid}/girviItems/${cleanId}`;
+  const safeAmt =
+    Number.isFinite(closedAmountPaid) && closedAmountPaid >= 0
+      ? Math.min(1000000000, Math.round(closedAmountPaid * 100) / 100)
+      : 0;
+  const safeDate = DATE_KEY_REGEX.test(closedDate)
+    ? closedDate
+    : new Date().toISOString().slice(0, 10);
+  try {
+    await updateDoc(doc(db, path), {
+      isClosed: true,
+      closedDate: safeDate,
+      closedAmountPaid: safeAmt,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function reopenGirviItemInCloud(uid: string, itemId: string): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'girvi');
+  const path = `users/${uid}/girviItems/${cleanId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      isClosed: false,
+      closedDate: '',
+      closedAmountPaid: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateGirviReminderInCloud(
+  uid: string,
+  itemId: string,
+  reminderDate: string,
+  reminderNote: string
+): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'girvi');
+  const path = `users/${uid}/girviItems/${cleanId}`;
+  const safeDate = DATE_KEY_REGEX.test(reminderDate) ? reminderDate : '';
+  const safeNote = safeDate ? String(reminderNote || '').trim().slice(0, 300) : '';
+  try {
+    await updateDoc(doc(db, path), {
+      reminderDate: safeDate,
+      reminderNote: safeNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGirviItemInCloud(uid: string, itemId: string): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'girvi');
+  const path = `users/${uid}/girviItems/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function replaceAllGirviItemsInCloud(
+  uid: string,
+  nextItems: GirviItem[]
+): Promise<void> {
+  const collectionPath = `users/${uid}/girviItems`;
+  try {
+    const q = query(collection(db, collectionPath), where('ownerId', '==', uid), limit(500));
+    const existingSnap = await getDocs(q);
+    const existingDocs = new Map<string, Record<string, unknown>>(
+      existingSnap.docs.map((d) => [d.id, d.data() as Record<string, unknown>])
+    );
+
+    const normalizedNext = nextItems.map((item, idx) => ({
+      cleanId: sanitizeFirestoreId(item.id || `girvi_${Date.now()}_${idx}`, 'girvi'),
+      item,
+    }));
+    const nextIdSet = new Set(normalizedNext.map((x) => x.cleanId));
+
+    const ops: Array<() => Promise<void>> = [];
+    const CHUNK = 400;
+
+    const toDelete = Array.from(existingDocs.keys()).filter((id) => !nextIdSet.has(id));
+    for (let i = 0; i < toDelete.length; i += CHUNK) {
+      const slice = toDelete.slice(i, i + CHUNK);
+      ops.push(async () => {
+        const batch = writeBatch(db);
+        for (const id of slice) {
+          batch.delete(doc(db, `${collectionPath}/${id}`));
+        }
+        await batch.commit();
+      });
+    }
+
+    for (let i = 0; i < normalizedNext.length; i += CHUNK) {
+      const slice = normalizedNext.slice(i, i + CHUNK);
+      ops.push(async () => {
+        const batch = writeBatch(db);
+        let writeCount = 0;
+        for (const { cleanId, item } of slice) {
+          const ref = doc(db, `${collectionPath}/${cleanId}`);
+          const prev = existingDocs.get(cleanId);
+          if (prev) {
+            const nextMutable = buildGirviMutableFields(item);
+            if (Boolean(prev.isClosed) && nextMutable.isClosed) {
+              // Skip re-writing already-closed Girvi docs that are locked against edits
+              continue;
+            }
+            if (!Boolean(prev.isClosed) && nextMutable.isClosed) {
+              batch.update(ref, {
+                isClosed: true,
+                closedDate: nextMutable.closedDate,
+                closedAmountPaid: nextMutable.closedAmountPaid,
+                updatedAt: serverTimestamp(),
+              });
+              writeCount += 1;
+              continue;
+            }
+            if (Boolean(prev.isClosed) && !nextMutable.isClosed) {
+              batch.update(ref, {
+                isClosed: false,
+                closedDate: '',
+                closedAmountPaid: 0,
+                updatedAt: serverTimestamp(),
+              });
+              writeCount += 1;
+              continue;
+            }
+            batch.update(ref, {
+              ...nextMutable,
+              updatedAt: serverTimestamp(),
+            });
+            writeCount += 1;
+          } else {
+            batch.set(ref, buildGirviCreatePayload(item, uid, cleanId));
+            writeCount += 1;
+          }
+        }
+        if (writeCount > 0) {
+          await batch.commit();
+        }
+      });
+    }
+
+    for (const run of ops) {
+      await run();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, collectionPath);
+  }
+}
+
+export async function migrateLocalGirviToCloudIfEmpty(
+  uid: string,
+  localItems: GirviItem[]
+): Promise<boolean> {
+  if (localItems.length === 0) return false;
+  const colPath = `users/${uid}/girviItems`;
+  try {
+    const existingQuery = query(
+      collection(db, colPath),
+      where('ownerId', '==', uid),
+      limit(1)
+    );
+    const snap = await getDocs(existingQuery);
+    if (!snap.empty) return false;
+
+    const CHUNK = 400;
+    for (let i = 0; i < localItems.length; i += CHUNK) {
+      const slice = localItems.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (let j = 0; j < slice.length; j++) {
+        const item = slice[j];
+        const cleanId = sanitizeFirestoreId(
+          item.id || `girvi_${Date.now()}_${i + j}`,
+          'girvi'
+        );
+        const ref = doc(db, `${colPath}/${cleanId}`);
+        batch.set(ref, buildGirviCreatePayload(item, uid, cleanId));
+      }
+      await batch.commit();
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, colPath);
+    return false;
+  }
+}
+
+function sanitizeSchemePayments(raw: unknown, maxMonthFallback = 12): SchemePayment[] {
+  if (!Array.isArray(raw)) return [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const sanitized: SchemePayment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Partial<SchemePayment>;
+    const amtNum = Number(entry.amount);
+    if (!Number.isFinite(amtNum) || amtNum <= 0) continue;
+    const safeAmt = Math.min(1000000000, Math.round(amtNum * 100) / 100);
+    const rawMonth = Number(entry.monthNumber);
+    const safeMonth =
+      Number.isFinite(rawMonth) && rawMonth >= 1
+        ? Math.min(240, Math.max(1, Math.round(rawMonth)))
+        : Math.min(maxMonthFallback, sanitized.length + 1);
+    const safeDate =
+      typeof entry.paidDate === 'string' && DATE_KEY_REGEX.test(entry.paidDate)
+        ? entry.paidDate
+        : todayStr;
+    sanitized.push({
+      id: sanitizeFirestoreId(String(entry.id || `spay_${sanitized.length + 1}`), 'spay').slice(
+        0,
+        64
+      ),
+      monthNumber: safeMonth,
+      amount: safeAmt,
+      paidDate: safeDate,
+      note: String(entry.note || '').slice(0, 200),
+      createdAt: String(entry.createdAt || new Date().toISOString()).slice(0, 64),
+    });
+    if (sanitized.length >= 240) break;
+  }
+  return sanitized;
+}
+
+function buildSchemeMutableFields(item: SchemeItem) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const safeSchemeId = String(item.schemeId || '').trim().slice(0, 64) || 'S-1';
+  const safeCustomerId = String(item.customerId || '').trim().slice(0, 64);
+  const safeName = String(item.customerName || '').trim().slice(0, 120) || 'Customer';
+  const safeAddress = String(item.address || '').trim().slice(0, 300);
+  const rawMonthly = Number(item.monthlyInstallment);
+  const safeMonthly =
+    Number.isFinite(rawMonthly) && rawMonthly >= 0
+      ? Math.min(1000000000, Math.round(rawMonthly * 100) / 100)
+      : 0;
+  const rawMonths = Number(item.totalMonths);
+  const safeMonths =
+    Number.isFinite(rawMonths) && rawMonths >= 1
+      ? Math.min(120, Math.max(1, Math.round(rawMonths)))
+      : 11;
+  const safeStartDate = DATE_KEY_REGEX.test(item.startDate) ? item.startDate : todayStr;
+  const payments = sanitizeSchemePayments(item.payments, safeMonths);
+  const totalPaid = Math.round(payments.reduce((sum, p) => sum + p.amount, 0) * 100) / 100;
+  const isClosed = Boolean(item.isClosed);
+  const safeClosedDate = isClosed
+    ? DATE_KEY_REGEX.test(item.closedDate)
+      ? item.closedDate
+      : todayStr
+    : '';
+  const rawFinal = Number(item.finalAmountPaid);
+  const safeFinal = isClosed
+    ? Number.isFinite(rawFinal) && rawFinal >= 0
+      ? Math.min(1000000000, Math.round(rawFinal * 100) / 100)
+      : totalPaid
+    : 0;
+
+  const safeMobile = String(item.mobile || '').trim().slice(0, 32);
+  const safeReminderDate =
+    typeof item.reminderDate === 'string' && DATE_KEY_REGEX.test(item.reminderDate)
+      ? item.reminderDate
+      : '';
+  const safeReminderNote = safeReminderDate ? String(item.reminderNote || '').trim().slice(0, 300) : '';
+
+  return {
+    schemeId: safeSchemeId,
+    customerId: safeCustomerId,
+    customerName: safeName,
+    mobile: safeMobile,
+    address: safeAddress,
+    monthlyInstallment: safeMonthly,
+    totalMonths: safeMonths,
+    startDate: safeStartDate,
+    payments,
+    isClosed,
+    closedDate: safeClosedDate,
+    finalAmountPaid: safeFinal,
+    notes: String(item.notes || '').slice(0, 500),
+    reminderDate: safeReminderDate,
+    reminderNote: safeReminderNote,
+  };
+}
+
+function buildSchemeCreatePayload(item: SchemeItem, uid: string, cleanId: string) {
+  return {
+    id: cleanId,
+    ownerId: uid,
+    ...buildSchemeMutableFields(item),
+    clientCreatedAt: String(item.createdAt || new Date().toISOString()).slice(0, 64),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function mapDocToSchemeItem(id: string, data: Record<string, unknown>): SchemeItem {
+  const createdIso = toIsoString(data.clientCreatedAt || data.createdAt);
+  const updatedIso = toIsoString(data.updatedAt, createdIso);
+  const startDate =
+    typeof data.startDate === 'string' && DATE_KEY_REGEX.test(data.startDate)
+      ? data.startDate
+      : createdIso.slice(0, 10);
+  const rawMonths = Number(data.totalMonths);
+  const totalMonths =
+    Number.isFinite(rawMonths) && rawMonths >= 1
+      ? Math.min(120, Math.max(1, Math.round(rawMonths)))
+      : 11;
+  const rawMonthly = Number(data.monthlyInstallment);
+  const monthlyInstallment =
+    Number.isFinite(rawMonthly) && rawMonthly >= 0 ? rawMonthly : 0;
+  const payments = sanitizeSchemePayments(data.payments, totalMonths);
+  const totalPaid = Math.round(payments.reduce((sum, p) => sum + p.amount, 0) * 100) / 100;
+  const isClosed = Boolean(data.isClosed);
+  const closedDate =
+    isClosed && typeof data.closedDate === 'string' && DATE_KEY_REGEX.test(data.closedDate)
+      ? data.closedDate
+      : isClosed
+      ? startDate
+      : '';
+  const rawFinal = Number(data.finalAmountPaid);
+  const finalAmountPaid = isClosed
+    ? Number.isFinite(rawFinal) && rawFinal >= 0
+      ? rawFinal
+      : totalPaid
+    : 0;
+
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : id,
+    schemeId:
+      typeof data.schemeId === 'string' && data.schemeId.trim()
+        ? data.schemeId.trim()
+        : 'S-1',
+    customerId: typeof data.customerId === 'string' ? data.customerId : '',
+    customerName:
+      typeof data.customerName === 'string' && data.customerName.trim()
+        ? data.customerName.trim()
+        : 'Customer',
+    mobile: typeof data.mobile === 'string' ? data.mobile.trim().slice(0, 32) : '',
+    address: typeof data.address === 'string' ? data.address : '',
+    monthlyInstallment,
+    totalMonths,
+    startDate,
+    payments,
+    isClosed,
+    closedDate,
+    finalAmountPaid,
+    notes: typeof data.notes === 'string' ? data.notes : '',
+    reminderDate:
+      typeof data.reminderDate === 'string' && DATE_KEY_REGEX.test(data.reminderDate)
+        ? data.reminderDate
+        : '',
+    reminderNote: typeof data.reminderNote === 'string' ? data.reminderNote.slice(0, 300) : '',
+    createdAt: createdIso,
+    updatedAt: updatedIso,
+  };
+}
+
+export function subscribeUserSchemeItems(
+  uid: string,
+  onData: (items: SchemeItem[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = `users/${uid}/schemeItems`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(500));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        mapDocToSchemeItem(d.id, d.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => {
+        if (a.isClosed !== b.isClosed) return a.isClosed ? 1 : -1;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+      onData(list);
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertSchemeItemInCloud(
+  uid: string,
+  item: SchemeItem,
+  knownExistingIds?: Set<string>
+): Promise<void> {
+  const cleanId = sanitizeFirestoreId(item.id, 'scheme');
+  const path = `users/${uid}/schemeItems/${cleanId}`;
+  const docRef = doc(db, path);
+  const mutableFields = buildSchemeMutableFields(item);
+
+  if (knownExistingIds?.has(cleanId)) {
+    try {
+      await updateDoc(docRef, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== 'not-found') {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    }
+  }
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, buildSchemeCreatePayload(item, uid, cleanId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function closeSchemeItemInCloud(
+  uid: string,
+  itemId: string,
+  finalAmountPaid: number,
+  closedDate: string
+): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'scheme');
+  const path = `users/${uid}/schemeItems/${cleanId}`;
+  const safeAmt =
+    Number.isFinite(finalAmountPaid) && finalAmountPaid >= 0
+      ? Math.min(1000000000, Math.round(finalAmountPaid * 100) / 100)
+      : 0;
+  const safeDate = DATE_KEY_REGEX.test(closedDate)
+    ? closedDate
+    : new Date().toISOString().slice(0, 10);
+  try {
+    await updateDoc(doc(db, path), {
+      isClosed: true,
+      closedDate: safeDate,
+      finalAmountPaid: safeAmt,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function reopenSchemeItemInCloud(uid: string, itemId: string): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'scheme');
+  const path = `users/${uid}/schemeItems/${cleanId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      isClosed: false,
+      closedDate: '',
+      finalAmountPaid: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSchemeReminderInCloud(
+  uid: string,
+  itemId: string,
+  reminderDate: string,
+  reminderNote: string
+): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'scheme');
+  const path = `users/${uid}/schemeItems/${cleanId}`;
+  const safeDate = DATE_KEY_REGEX.test(reminderDate) ? reminderDate : '';
+  const safeNote = safeDate ? String(reminderNote || '').trim().slice(0, 300) : '';
+  try {
+    await updateDoc(doc(db, path), {
+      reminderDate: safeDate,
+      reminderNote: safeNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSchemeItemInCloud(uid: string, itemId: string): Promise<void> {
+  const cleanId = sanitizeFirestoreId(itemId, 'scheme');
+  const path = `users/${uid}/schemeItems/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function replaceAllSchemeItemsInCloud(
+  uid: string,
+  nextItems: SchemeItem[]
+): Promise<void> {
+  const collectionPath = `users/${uid}/schemeItems`;
+  try {
+    const q = query(collection(db, collectionPath), where('ownerId', '==', uid), limit(500));
+    const existingSnap = await getDocs(q);
+    const existingDocs = new Map<string, Record<string, unknown>>(
+      existingSnap.docs.map((d) => [d.id, d.data() as Record<string, unknown>])
+    );
+
+    const normalizedNext = nextItems.map((item, idx) => ({
+      cleanId: sanitizeFirestoreId(item.id || `scheme_${Date.now()}_${idx}`, 'scheme'),
+      item,
+    }));
+    const nextIdSet = new Set(normalizedNext.map((x) => x.cleanId));
+
+    const ops: Array<() => Promise<void>> = [];
+    const CHUNK = 400;
+
+    const toDelete = Array.from(existingDocs.keys()).filter((id) => !nextIdSet.has(id));
+    for (let i = 0; i < toDelete.length; i += CHUNK) {
+      const slice = toDelete.slice(i, i + CHUNK);
+      ops.push(async () => {
+        const batch = writeBatch(db);
+        for (const id of slice) {
+          batch.delete(doc(db, `${collectionPath}/${id}`));
+        }
+        await batch.commit();
+      });
+    }
+
+    for (let i = 0; i < normalizedNext.length; i += CHUNK) {
+      const slice = normalizedNext.slice(i, i + CHUNK);
+      ops.push(async () => {
+        const batch = writeBatch(db);
+        let writeCount = 0;
+        for (const { cleanId, item } of slice) {
+          const ref = doc(db, `${collectionPath}/${cleanId}`);
+          const prev = existingDocs.get(cleanId);
+          if (prev) {
+            const nextMutable = buildSchemeMutableFields(item);
+            if (Boolean(prev.isClosed) && nextMutable.isClosed) {
+              continue;
+            }
+            if (!Boolean(prev.isClosed) && nextMutable.isClosed) {
+              batch.update(ref, {
+                isClosed: true,
+                closedDate: nextMutable.closedDate,
+                finalAmountPaid: nextMutable.finalAmountPaid,
+                updatedAt: serverTimestamp(),
+              });
+              writeCount += 1;
+              continue;
+            }
+            if (Boolean(prev.isClosed) && !nextMutable.isClosed) {
+              batch.update(ref, {
+                isClosed: false,
+                closedDate: '',
+                finalAmountPaid: 0,
+                updatedAt: serverTimestamp(),
+              });
+              writeCount += 1;
+              continue;
+            }
+            batch.update(ref, {
+              ...nextMutable,
+              updatedAt: serverTimestamp(),
+            });
+            writeCount += 1;
+          } else {
+            batch.set(ref, buildSchemeCreatePayload(item, uid, cleanId));
+            writeCount += 1;
+          }
+        }
+        if (writeCount > 0) {
+          await batch.commit();
+        }
+      });
+    }
+
+    for (const run of ops) {
+      await run();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, collectionPath);
+  }
+}
+
+export async function migrateLocalSchemeToCloudIfEmpty(
+  uid: string,
+  localItems: SchemeItem[]
+): Promise<boolean> {
+  if (localItems.length === 0) return false;
+  const colPath = `users/${uid}/schemeItems`;
+  try {
+    const existingQuery = query(
+      collection(db, colPath),
+      where('ownerId', '==', uid),
+      limit(1)
+    );
+    const snap = await getDocs(existingQuery);
+    if (!snap.empty) return false;
+
+    const CHUNK = 400;
+    for (let i = 0; i < localItems.length; i += CHUNK) {
+      const slice = localItems.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (let j = 0; j < slice.length; j++) {
+        const item = slice[j];
+        const cleanId = sanitizeFirestoreId(
+          item.id || `scheme_${Date.now()}_${i + j}`,
+          'scheme'
+        );
+        const ref = doc(db, `${colPath}/${cleanId}`);
+        batch.set(ref, buildSchemeCreatePayload(item, uid, cleanId));
       }
       await batch.commit();
     }

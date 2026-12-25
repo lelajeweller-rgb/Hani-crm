@@ -49,6 +49,10 @@ const STICKY_PICKER_THEMES: Record<
   ColorNoteColor,
   { paper: string; border: string }
 > = {
+  white: {
+    paper: 'bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFC] to-[#F1F5F9]',
+    border: 'border-[#CBD5E1] border-b-[#94A3B8]',
+  },
   yellow: {
     paper: 'bg-gradient-to-b from-[#FFF38A] via-[#FCEB76] to-[#F3DE59]',
     border: 'border-[#E6CE42] border-b-[#D5BC2B]',
@@ -632,7 +636,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
     const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     const mimeType =
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    const blob = new Blob([buffer], { type: mimeType });
+    const blob = new Blob([new Uint8Array(buffer)], { type: mimeType });
     const result = await downloadFileBlob(
       blob,
       `daily_balance_statement_${stamp}.xlsx`,
@@ -655,7 +659,7 @@ export const DailyBalanceView: React.FC<DailyBalanceViewProps> = ({
       {/* Sticky Top Search Bar for Filtering by Name or Mobile Number */}
       <div
         data-no-tab-swipe
-        className="sticky top-0 z-20 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md pt-2.5 pb-2 -mx-3 px-3 sm:-mx-5 sm:px-5 border-b border-slate-200/80 dark:border-slate-800/80"
+        className="sticky top-0 z-20 bg-[#FCEEF2]/95 dark:bg-slate-950/95 backdrop-blur-md pt-2.5 pb-2 -mx-3 px-3 sm:-mx-5 sm:px-5 border-b border-[#F4D3DF] dark:border-slate-800/80"
       >
         <div
           onClick={() => searchInputRef.current?.focus()}

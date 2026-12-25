@@ -30,6 +30,8 @@ import {
   Search,
   ArrowUpDown,
   Archive,
+  Share2,
+  Loader2,
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -41,8 +43,10 @@ import {
   DailyCallQueue,
   DueListItem,
   FullDatabaseBackup,
+  GirviItem,
   Language,
   LedgerEntry,
+  SchemeItem,
   ShopSettings,
 } from '../types';
 import { translations } from '../i18n/translations';
@@ -50,6 +54,7 @@ import { SyncStatus, SyncStatusBadge } from './SyncStatusBadge';
 import { CustomerSearchScope } from './CustomersView';
 import { exportCustomersToExcel } from '../utils/customerExcelExport';
 import {
+  canUseNativeOrWebShare,
   downloadFileBlob,
   getDownloadErrorMessage,
 } from '../utils/fileDownload';
@@ -81,6 +86,8 @@ interface SettingsViewProps {
   ledgerEntries?: LedgerEntry[];
   dueListItems?: DueListItem[];
   dailyBalanceEntries?: DailyBalanceEntry[];
+  girviItems?: GirviItem[];
+  schemeItems?: SchemeItem[];
   dailyQueue?: DailyCallQueue;
   selectedColorFilter?: ColorNoteColor | 'all';
   onColorFilterChange?: (color: ColorNoteColor | 'all') => void;
@@ -119,6 +126,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ledgerEntries = [],
   dueListItems = [],
   dailyBalanceEntries = [],
+  girviItems = [],
+  schemeItems = [],
   dailyQueue,
   selectedColorFilter = 'all',
   onColorFilterChange,
@@ -188,6 +197,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     text: string;
     tone: 'success' | 'error';
   } | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+  const [exportBusy, setExportBusy] = useState<'all' | 'today' | 'backup' | null>(null);
+  const shareSupported = canUseNativeOrWebShare();
 
   const [confirmAction, setConfirmAction] = useState<'sample' | 'clear' | null>(null);
   const [notifPermission, setNotifPermission] = useState<NotificationPermState>(() =>
@@ -264,8 +276,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [customers]);
 
   const showNotice = (text: string, tone: 'success' | 'error' = 'success') => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
     setStatusMsg({ text, tone });
-    window.setTimeout(() => setStatusMsg(null), 3200);
+    statusTimerRef.current = window.setTimeout(() => {
+      setStatusMsg(null);
+      statusTimerRef.current = null;
+    }, 4000);
   };
 
   const handleViewModeChange = (mode: ColorNoteViewMode) => {
@@ -295,6 +313,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleQuickBackup = async () => {
+    if (exportBusy) return;
+    setExportBusy('backup');
     try {
       const now = new Date();
       let storedViewMode: string | null = null;
@@ -320,12 +340,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ledgerEntries: ledgerEntries.length,
           dueListItems: dueListItems.length,
           dailyBalanceEntries: dailyBalanceEntries.length,
+          girviItems: girviItems.length,
+          schemeItems: schemeItems.length,
           dailyQueue: resolvedQueue.customerIds.length,
         },
         customers,
         ledgerEntries,
         dueListItems,
         dailyBalanceEntries,
+        girviItems,
+        schemeItems,
         dailyQueue: resolvedQueue,
         settings,
         uiPreferences: {
@@ -361,6 +385,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         language === 'te' ? 'బ్యాకప్ డౌన్‌లోడ్ విఫలమైంది' : 'Quick backup failed',
         'error'
       );
+    } finally {
+      setExportBusy(null);
     }
   };
 
@@ -373,7 +399,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     [activeCustomers]
   );
 
-  const handleDownloadExcel = async () => {
+  const formatExportSuccess = (
+    count: number,
+    isToday: boolean,
+    method: string | undefined,
+    savedLocation: string | undefined
+  ) => {
+    const savedSuffix =
+      method === 'capacitor-documents' && savedLocation ? ` (${savedLocation})` : '';
+    const shared = method === 'capacitor-share' || method === 'web-share';
+    if (language === 'te') {
+      if (isToday) {
+        return shared
+          ? `ఈరోజు ఫాలో-అప్ (${count}) Excel ఫైల్ షేర్/సేవ్ చేయబడింది!`
+          : `ఈరోజు ఫాలో-అప్ (${count}) Excel ఫైల్ డౌన్‌లోడ్ అయింది!${savedSuffix}`;
+      }
+      return shared
+        ? `${count} కస్టమర్ల Excel (.xlsx) ఫైల్ షేర్/సేవ్ చేయబడింది!`
+        : `${count} కస్టమర్ల Excel (.xlsx) ఫైల్ డౌన్‌లోడ్ అయింది!${savedSuffix}`;
+    }
+    if (isToday) {
+      return shared
+        ? `Ready to save/share ${count} today's follow-ups (.xlsx)!`
+        : `Exported ${count} today's follow-ups to Excel (.xlsx)!${savedSuffix}`;
+    }
+    return shared
+      ? `Ready to save/share ${count} customers (.xlsx)!`
+      : `Exported ${count} customers to Excel (.xlsx)!${savedSuffix}`;
+  };
+
+  const handleDownloadExcel = async (preferShare = false) => {
+    if (exportBusy) return;
     if (customers.length === 0) {
       showNotice(
         language === 'te'
@@ -383,21 +439,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       );
       return;
     }
+    setExportBusy('all');
     try {
       const result = await exportCustomersToExcel(
         customers,
         language,
-        'customers_export'
+        'customers_export',
+        { preferShare }
       );
       if (result.ok) {
-        const savedSuffix =
-          result.method === 'capacitor-documents' && result.savedLocation
-            ? ` (${result.savedLocation})`
-            : '';
         showNotice(
-          language === 'te'
-            ? `${customers.length} కస్టమర్ల Excel (.xlsx) ఫైల్ డౌన్‌లోడ్ అయింది!${savedSuffix}`
-            : `Exported ${customers.length} customers to Excel (.xlsx)!${savedSuffix}`
+          formatExportSuccess(customers.length, false, result.method, result.savedLocation)
         );
       } else {
         const errMsg = getDownloadErrorMessage(result, language);
@@ -405,15 +457,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
     } catch {
       showNotice(
-        language === 'te'
-          ? 'Excel ఎగుమతి విఫలమైంది'
-          : 'Excel export failed',
+        language === 'te' ? 'Excel ఎగుమతి విఫలమైంది' : 'Excel export failed',
         'error'
       );
+    } finally {
+      setExportBusy(null);
     }
   };
 
-  const handleDownloadTodayFollowupsExcel = async () => {
+  const handleDownloadTodayFollowupsExcel = async (preferShare = false) => {
+    if (exportBusy) return;
     if (todaysFollowupCustomers.length === 0) {
       showNotice(
         language === 'te'
@@ -423,21 +476,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       );
       return;
     }
+    setExportBusy('today');
     try {
       const result = await exportCustomersToExcel(
         todaysFollowupCustomers,
         language,
-        'todays_followups'
+        'todays_followups',
+        { preferShare }
       );
       if (result.ok) {
-        const savedSuffix =
-          result.method === 'capacitor-documents' && result.savedLocation
-            ? ` (${result.savedLocation})`
-            : '';
         showNotice(
-          language === 'te'
-            ? `ఈరోజు ఫాలో-అప్ (${todaysFollowupCustomers.length}) Excel ఫైల్ డౌన్‌లోడ్ అయింది!${savedSuffix}`
-            : `Exported ${todaysFollowupCustomers.length} today's follow-ups to Excel (.xlsx)!${savedSuffix}`
+          formatExportSuccess(
+            todaysFollowupCustomers.length,
+            true,
+            result.method,
+            result.savedLocation
+          )
         );
       } else {
         const errMsg = getDownloadErrorMessage(result, language);
@@ -445,11 +499,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
     } catch {
       showNotice(
-        language === 'te'
-          ? 'Excel ఎగుమతి విఫలమైంది'
-          : 'Excel export failed',
+        language === 'te' ? 'Excel ఎగుమతి విఫలమైంది' : 'Excel export failed',
         'error'
       );
+    } finally {
+      setExportBusy(null);
     }
   };
 
@@ -472,6 +526,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           (Array.isArray(raw.ledgerEntries) ||
             Array.isArray(raw.dueListItems) ||
             Array.isArray(raw.dailyBalanceEntries) ||
+            Array.isArray(raw.girviItems) ||
+            Array.isArray(raw.schemeItems) ||
             Boolean(raw.settings) ||
             Boolean(raw.dailyQueue));
 
@@ -1221,53 +1277,95 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Excel Sheet Export Cards (No CSV) */}
+        {/* Excel Sheet Export Cards (Download + One-Tap Share for Mobile) */}
         <div className="sm:col-span-2 space-y-2.5">
-          <button
-            type="button"
-            onClick={handleDownloadExcel}
-            className="w-full bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55 border border-emerald-200 dark:border-emerald-800/70 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] shadow-xs"
-          >
-            <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-900 border border-emerald-100 dark:border-emerald-800/60 flex items-center justify-center shrink-0 shadow-xs">
-              <FileSpreadsheet className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-extrabold text-emerald-800 dark:text-emerald-300 truncate">
-                {language === 'te'
-                  ? 'కస్టమర్ జాబితా డౌన్‌లోడ్'
-                  : 'Download Customer List'}
+          <div className="flex items-stretch gap-2">
+            <button
+              type="button"
+              disabled={exportBusy !== null}
+              onClick={() => void handleDownloadExcel(false)}
+              className="flex-1 min-w-0 bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55 border border-emerald-200 dark:border-emerald-800/70 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] shadow-xs disabled:opacity-60"
+            >
+              <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-900 border border-emerald-100 dark:border-emerald-800/60 flex items-center justify-center shrink-0 shadow-xs">
+                {exportBusy === 'all' ? (
+                  <Loader2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+                )}
               </span>
-              <span className="block text-xs font-medium text-emerald-700/80 dark:text-emerald-400/80 truncate mt-0.5">
-                {language === 'te'
-                  ? `Excel షీట్ • అన్ని కస్టమర్లు (${customers.length})`
-                  : `Excel sheet • All customers (${customers.length})`}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-extrabold text-emerald-800 dark:text-emerald-300 truncate">
+                  {language === 'te'
+                    ? 'కస్టమర్ జాబితా డౌన్‌లోడ్'
+                    : 'Download Customer List'}
+                </span>
+                <span className="block text-xs font-medium text-emerald-700/80 dark:text-emerald-400/80 truncate mt-0.5">
+                  {language === 'te'
+                    ? `Excel షీట్ • అన్ని కస్టమర్లు (${customers.length})`
+                    : `Excel sheet • All customers (${customers.length})`}
+                </span>
               </span>
-            </span>
-            <Download className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-          </button>
+              <Download className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+            </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadTodayFollowupsExcel}
-            className="w-full bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55 border border-emerald-200 dark:border-emerald-800/70 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] shadow-xs"
-          >
-            <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-900 border border-emerald-100 dark:border-emerald-800/60 flex items-center justify-center shrink-0 shadow-xs">
-              <FileSpreadsheet className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-extrabold text-emerald-800 dark:text-emerald-300 truncate">
-                {language === 'te'
-                  ? 'ఈరోజు ఫాలో-అప్స్ డౌన్‌లోడ్'
-                  : "Download Today's Follow-ups"}
+            {shareSupported && (
+              <button
+                type="button"
+                disabled={exportBusy !== null}
+                onClick={() => void handleDownloadExcel(true)}
+                className="px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] flex flex-col items-center justify-center gap-1 shrink-0 shadow-xs active:scale-[0.98] transition-all disabled:opacity-60"
+                title={language === 'te' ? 'షేర్ / సేవ్ చేయి' : 'Share / Save'}
+                aria-label={language === 'te' ? 'షేర్ / సేవ్ చేయి' : 'Share / Save'}
+              >
+                <Share2 className="w-4 h-4" />
+                <span>{language === 'te' ? 'షేర్' : 'Share'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-stretch gap-2">
+            <button
+              type="button"
+              disabled={exportBusy !== null}
+              onClick={() => void handleDownloadTodayFollowupsExcel(false)}
+              className="flex-1 min-w-0 bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55 border border-emerald-200 dark:border-emerald-800/70 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] shadow-xs disabled:opacity-60"
+            >
+              <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-900 border border-emerald-100 dark:border-emerald-800/60 flex items-center justify-center shrink-0 shadow-xs">
+                {exportBusy === 'today' ? (
+                  <Loader2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+                )}
               </span>
-              <span className="block text-xs font-medium text-emerald-700/80 dark:text-emerald-400/80 truncate mt-0.5">
-                {language === 'te'
-                  ? `Excel షీట్ • ఈరోజు పెండింగ్ కస్టమర్లు (${todaysFollowupCustomers.length})`
-                  : `Excel sheet • Customers due today (${todaysFollowupCustomers.length})`}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-extrabold text-emerald-800 dark:text-emerald-300 truncate">
+                  {language === 'te'
+                    ? 'ఈరోజు ఫాలో-అప్స్ డౌన్‌లోడ్'
+                    : "Download Today's Follow-ups"}
+                </span>
+                <span className="block text-xs font-medium text-emerald-700/80 dark:text-emerald-400/80 truncate mt-0.5">
+                  {language === 'te'
+                    ? `Excel షీట్ • ఈరోజు పెండింగ్ కస్టమర్లు (${todaysFollowupCustomers.length})`
+                    : `Excel sheet • Customers due today (${todaysFollowupCustomers.length})`}
+                </span>
               </span>
-            </span>
-            <Download className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-          </button>
+              <Download className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+            </button>
+
+            {shareSupported && (
+              <button
+                type="button"
+                disabled={exportBusy !== null}
+                onClick={() => void handleDownloadTodayFollowupsExcel(true)}
+                className="px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] flex flex-col items-center justify-center gap-1 shrink-0 shadow-xs active:scale-[0.98] transition-all disabled:opacity-60"
+                title={language === 'te' ? 'షేర్ / సేవ్ చేయి' : 'Share / Save'}
+                aria-label={language === 'te' ? 'షేర్ / సేవ్ చేయి' : 'Share / Save'}
+              >
+                <Share2 className="w-4 h-4" />
+                <span>{language === 'te' ? 'షేర్' : 'Share'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Tile 5: Quick Backup & Restore */}
@@ -1409,6 +1507,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Fixed Bottom Toast so Download/Error feedback is always visible on mobile */}
+      {statusMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-3 right-3 bottom-24 z-50 max-w-md mx-auto rounded-2xl px-4 py-3 text-xs font-bold flex items-center gap-2 shadow-xl border ${
+            statusMsg.tone === 'error'
+              ? 'bg-rose-600 text-white border-rose-700'
+              : 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-800 dark:border-emerald-500'
+          }`}
+        >
+          {statusMsg.tone === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <Check className="w-4 h-4 shrink-0" />
+          )}
+          <span className="flex-1">{statusMsg.text}</span>
+        </div>
+      )}
     </div>
   );
 };

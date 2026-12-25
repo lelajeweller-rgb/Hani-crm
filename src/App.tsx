@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BellRing, PhoneCall, Check, Plus } from 'lucide-react';
 import {
+  ArchiveSubTab,
   Customer,
   ColorNoteColor,
   ColorNoteViewMode,
@@ -14,6 +15,10 @@ import {
   LedgerEntry,
   DueListItem,
   DailyBalanceEntry,
+  GirviInterestPayment,
+  GirviItem,
+  SchemeItem,
+  SchemePayment,
   FullDatabaseBackup,
 } from './types';
 import {
@@ -51,29 +56,46 @@ import {
   unlockAudioEngine,
 } from './utils/reminderAlarm';
 import {
+  closeGirviItemInCloud,
+  closeSchemeItemInCloud,
   deleteCustomerInCloud,
   deleteDueListItemInCloud,
+  deleteGirviItemInCloud,
   deleteLedgerEntryInCloud,
+  deleteSchemeItemInCloud,
   migrateLocalDailyBalanceToCloudIfEmpty,
   migrateLocalDataToCloudIfEmpty,
   migrateLocalDueListToCloudIfEmpty,
+  migrateLocalGirviToCloudIfEmpty,
   migrateLocalLedgerToCloudIfEmpty,
+  migrateLocalSchemeToCloudIfEmpty,
+  reopenGirviItemInCloud,
+  reopenSchemeItemInCloud,
   replaceAllCustomersInCloud,
   replaceAllDailyBalanceEntriesInCloud,
   replaceAllDueListItemsInCloud,
+  replaceAllGirviItemsInCloud,
   replaceAllLedgerEntriesInCloud,
+  replaceAllSchemeItemsInCloud,
   saveDailyQueueInCloud,
   saveSettingsInCloud,
   subscribeDailyQueue,
   subscribeUserCustomers,
   subscribeUserDailyBalanceEntries,
   subscribeUserDueListItems,
+  subscribeUserGirviItems,
   subscribeUserLedgerEntries,
+  subscribeUserSchemeItems,
   subscribeUserSettings,
+  updateGirviReminderInCloud,
+  updateSchemeReminderInCloud,
   upsertCustomerInCloud,
   upsertDueListItemInCloud,
+  upsertGirviItemInCloud,
   upsertLedgerEntryInCloud,
+  upsertSchemeItemInCloud,
 } from './services/firestoreSync';
+import { isValidDateKey } from './utils/paymentReminder';
 
 function playReminderChime() {
   void playAlarmRingOnce(true);
@@ -91,6 +113,12 @@ function CRMWorkspace() {
   );
   const [dailyBalanceEntries, setDailyBalanceEntries] = useState<DailyBalanceEntry[]>(() =>
     StorageService.getDailyBalanceEntries()
+  );
+  const [girviItems, setGirviItems] = useState<GirviItem[]>(() =>
+    StorageService.getGirviItems()
+  );
+  const [schemeItems, setSchemeItems] = useState<SchemeItem[]>(() =>
+    StorageService.getSchemeItems()
   );
   const [settings, setSettings] = useState<ShopSettings>(() => StorageService.getSettings());
   const [language, setLanguage] = useState<Language>(() => settings.language || 'te');
@@ -179,7 +207,9 @@ function CRMWorkspace() {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [defaultReminderAt, setDefaultReminderAt] = useState<string | null>(null);
-  const [archiveSubTab, setArchiveSubTab] = useState<'archived' | 'secondary'>('archived');
+  const [archiveSubTab, setArchiveSubTab] = useState<ArchiveSubTab>('archived');
+  const [focusGirviItemId, setFocusGirviItemId] = useState<string | null>(null);
+  const [focusSchemeItemId, setFocusSchemeItemId] = useState<string | null>(null);
   const [formDefaultSecondaryList, setFormDefaultSecondaryList] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [detailInitialMode, setDetailInitialMode] = useState<'note' | 'calls'>('note');
@@ -227,10 +257,14 @@ function CRMWorkspace() {
   const knownCloudLedgerIdsRef = useRef<Set<string>>(new Set());
   const knownCloudDueIdsRef = useRef<Set<string>>(new Set());
   const knownCloudDailyBalIdsRef = useRef<Set<string>>(new Set());
+  const knownCloudGirviIdsRef = useRef<Set<string>>(new Set());
+  const knownCloudSchemeIdsRef = useRef<Set<string>>(new Set());
   const customersRef = useRef<Customer[]>(customers);
   const ledgerEntriesRef = useRef<LedgerEntry[]>(ledgerEntries);
   const dueListItemsRef = useRef<DueListItem[]>(dueListItems);
   const dailyBalanceEntriesRef = useRef<DailyBalanceEntry[]>(dailyBalanceEntries);
+  const girviItemsRef = useRef<GirviItem[]>(girviItems);
+  const schemeItemsRef = useRef<SchemeItem[]>(schemeItems);
   const settingsRef = useRef<ShopSettings>(settings);
   const dailyQueueIdsRef = useRef<string[]>(dailyQueueIds);
   const lastCloudQueueSigRef = useRef<string>('');
@@ -239,6 +273,8 @@ function CRMWorkspace() {
   ledgerEntriesRef.current = ledgerEntries;
   dueListItemsRef.current = dueListItems;
   dailyBalanceEntriesRef.current = dailyBalanceEntries;
+  girviItemsRef.current = girviItems;
+  schemeItemsRef.current = schemeItems;
   settingsRef.current = settings;
   dailyQueueIdsRef.current = dailyQueueIds;
 
@@ -339,6 +375,8 @@ function CRMWorkspace() {
       knownCloudLedgerIdsRef.current = new Set();
       knownCloudDueIdsRef.current = new Set();
       knownCloudDailyBalIdsRef.current = new Set();
+      knownCloudGirviIdsRef.current = new Set();
+      knownCloudSchemeIdsRef.current = new Set();
       lastCloudQueueSigRef.current = '';
       setCloudSyncError(null);
       return;
@@ -354,6 +392,8 @@ function CRMWorkspace() {
     let unsubLedger: (() => void) | null = null;
     let unsubDueList: (() => void) | null = null;
     let unsubDailyBalance: (() => void) | null = null;
+    let unsubGirvi: (() => void) | null = null;
+    let unsubScheme: (() => void) | null = null;
     let unsubSettings: (() => void) | null = null;
     let unsubQueue: (() => void) | null = null;
 
@@ -388,6 +428,8 @@ function CRMWorkspace() {
           user.uid,
           dailyBalanceEntriesRef.current
         );
+        await migrateLocalGirviToCloudIfEmpty(user.uid, girviItemsRef.current);
+        await migrateLocalSchemeToCloudIfEmpty(user.uid, schemeItemsRef.current);
       } catch (err) {
         migrationFailed = true;
         if (!cancelled) {
@@ -453,6 +495,44 @@ function CRMWorkspace() {
         handleListenerError
       );
 
+      unsubGirvi = subscribeUserGirviItems(
+        user.uid,
+        (cloudGirvi) => {
+          if (cancelled) return;
+          if (
+            migrationFailed &&
+            cloudGirvi.length === 0 &&
+            girviItemsRef.current.length > 0
+          ) {
+            return;
+          }
+          knownCloudGirviIdsRef.current = new Set(cloudGirvi.map((g) => g.id));
+          girviItemsRef.current = cloudGirvi;
+          setGirviItems(cloudGirvi);
+          StorageService.saveGirviItems(cloudGirvi);
+        },
+        handleListenerError
+      );
+
+      unsubScheme = subscribeUserSchemeItems(
+        user.uid,
+        (cloudSchemes) => {
+          if (cancelled) return;
+          if (
+            migrationFailed &&
+            cloudSchemes.length === 0 &&
+            schemeItemsRef.current.length > 0
+          ) {
+            return;
+          }
+          knownCloudSchemeIdsRef.current = new Set(cloudSchemes.map((s) => s.id));
+          schemeItemsRef.current = cloudSchemes;
+          setSchemeItems(cloudSchemes);
+          StorageService.saveSchemeItems(cloudSchemes);
+        },
+        handleListenerError
+      );
+
       unsubSettings = subscribeUserSettings(
         user.uid,
         (cloudSettings) => {
@@ -502,6 +582,8 @@ function CRMWorkspace() {
       unsubLedger?.();
       unsubDueList?.();
       unsubDailyBalance?.();
+      unsubGirvi?.();
+      unsubScheme?.();
       unsubSettings?.();
       unsubQueue?.();
     };
@@ -664,6 +746,21 @@ function CRMWorkspace() {
     [todayCallCustomers, todayKey]
   );
 
+  const duePaymentReminderCount = useMemo(() => {
+    let count = 0;
+    for (const g of girviItems) {
+      if (!g.isClosed && isValidDateKey(g.reminderDate) && g.reminderDate <= todayKey) {
+        count += 1;
+      }
+    }
+    for (const s of schemeItems) {
+      if (!s.isClosed && isValidDateKey(s.reminderDate) && s.reminderDate <= todayKey) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [girviItems, schemeItems, todayKey]);
+
   const dueCustomers = useMemo(() => {
     return customers
       .filter((c) => {
@@ -755,8 +852,10 @@ function CRMWorkspace() {
         (c) =>
           (Boolean(c.isArchived) && !c.isSecondaryList) ||
           (Boolean(c.isSecondaryList) && !c.isArchived)
-      ).length,
-    [customers]
+      ).length +
+      girviItems.filter((g) => !g.isClosed).length +
+      schemeItems.filter((s) => !s.isClosed).length,
+    [customers, girviItems, schemeItems]
   );
 
   const pendingDueCount = useMemo(
@@ -1110,6 +1209,358 @@ function CRMWorkspace() {
     }
   };
 
+  const handleSaveGirviItem = (item: GirviItem) => {
+    const current = girviItemsRef.current;
+    const exists = current.some((g) => g.id === item.id);
+    const updated = exists
+      ? current.map((g) => (g.id === item.id ? item : g))
+      : [item, ...current];
+
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        upsertGirviItemInCloud(user.uid, item, knownCloudGirviIdsRef.current)
+      );
+    }
+  };
+
+  const handleDeleteGirviItem = (itemId: string) => {
+    const updated = girviItemsRef.current.filter((g) => g.id !== itemId);
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() => deleteGirviItemInCloud(user.uid, itemId));
+    }
+  };
+
+  const handleAddGirviInterest = (itemId: string, payment: GirviInterestPayment) => {
+    const nowIso = new Date().toISOString();
+    let target: GirviItem | null = null;
+    const updated = girviItemsRef.current.map((g) => {
+      if (g.id !== itemId || g.isClosed) return g;
+      const next: GirviItem = {
+        ...g,
+        interestPayments: [...(g.interestPayments || []), payment].slice(0, 240),
+        updatedAt: nowIso,
+      };
+      target = next;
+      return next;
+    });
+    if (!target) return;
+
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    const saved = target;
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        upsertGirviItemInCloud(user.uid, saved, knownCloudGirviIdsRef.current)
+      );
+    }
+  };
+
+  const handleDeleteGirviInterest = (itemId: string, paymentId: string) => {
+    const nowIso = new Date().toISOString();
+    let target: GirviItem | null = null;
+    const updated = girviItemsRef.current.map((g) => {
+      if (g.id !== itemId || g.isClosed) return g;
+      const next: GirviItem = {
+        ...g,
+        interestPayments: (g.interestPayments || []).filter((p) => p.id !== paymentId),
+        updatedAt: nowIso,
+      };
+      target = next;
+      return next;
+    });
+    if (!target) return;
+
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    const saved = target;
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        upsertGirviItemInCloud(user.uid, saved, knownCloudGirviIdsRef.current)
+      );
+    }
+  };
+
+  const handleCloseGirviItem = (
+    itemId: string,
+    closedAmountPaid: number,
+    closedDate: string
+  ) => {
+    const existing = girviItemsRef.current.find((g) => g.id === itemId);
+    if (!existing || existing.isClosed) return;
+
+    const nowIso = new Date().toISOString();
+    const resolvedDate = closedDate || getTodayDateKey();
+    const saved: GirviItem = {
+      ...existing,
+      isClosed: true,
+      closedDate: resolvedDate,
+      closedAmountPaid,
+      updatedAt: nowIso,
+    };
+    const updated = girviItemsRef.current.map((g) => (g.id === itemId ? saved : g));
+
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        knownCloudGirviIdsRef.current.has(saved.id)
+          ? closeGirviItemInCloud(user.uid, saved.id, closedAmountPaid, resolvedDate)
+          : upsertGirviItemInCloud(user.uid, saved, knownCloudGirviIdsRef.current)
+      );
+    }
+  };
+
+  const handleReopenGirviItem = (itemId: string) => {
+    const existing = girviItemsRef.current.find((g) => g.id === itemId);
+    if (!existing || !existing.isClosed) return;
+
+    const nowIso = new Date().toISOString();
+    const saved: GirviItem = {
+      ...existing,
+      isClosed: false,
+      closedDate: '',
+      closedAmountPaid: 0,
+      updatedAt: nowIso,
+    };
+    const updated = girviItemsRef.current.map((g) => (g.id === itemId ? saved : g));
+
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        knownCloudGirviIdsRef.current.has(saved.id)
+          ? reopenGirviItemInCloud(user.uid, saved.id)
+          : upsertGirviItemInCloud(user.uid, saved, knownCloudGirviIdsRef.current)
+      );
+    }
+  };
+
+  const handleSetGirviReminder = (
+    itemId: string,
+    reminderDate: string,
+    reminderNote: string
+  ) => {
+    const existing = girviItemsRef.current.find((g) => g.id === itemId);
+    if (!existing || existing.isClosed) return;
+
+    const safeDate = isValidDateKey(reminderDate) ? reminderDate : '';
+    const safeNote = safeDate ? reminderNote.trim().slice(0, 300) : '';
+    const nowIso = new Date().toISOString();
+    const saved: GirviItem = {
+      ...existing,
+      reminderDate: safeDate,
+      reminderNote: safeNote,
+      updatedAt: nowIso,
+    };
+    const updated = girviItemsRef.current.map((g) => (g.id === itemId ? saved : g));
+
+    girviItemsRef.current = updated;
+    setGirviItems(updated);
+    StorageService.saveGirviItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        knownCloudGirviIdsRef.current.has(saved.id)
+          ? updateGirviReminderInCloud(user.uid, saved.id, safeDate, safeNote)
+          : upsertGirviItemInCloud(user.uid, saved, knownCloudGirviIdsRef.current)
+      );
+    }
+  };
+
+  const handleSaveSchemeItem = (item: SchemeItem) => {
+    const current = schemeItemsRef.current;
+    const exists = current.some((s) => s.id === item.id);
+    const updated = exists
+      ? current.map((s) => (s.id === item.id ? item : s))
+      : [item, ...current];
+
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        upsertSchemeItemInCloud(user.uid, item, knownCloudSchemeIdsRef.current)
+      );
+    }
+  };
+
+  const handleDeleteSchemeItem = (itemId: string) => {
+    const updated = schemeItemsRef.current.filter((s) => s.id !== itemId);
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() => deleteSchemeItemInCloud(user.uid, itemId));
+    }
+  };
+
+  const handleAddSchemePayment = (itemId: string, payment: SchemePayment) => {
+    const nowIso = new Date().toISOString();
+    let target: SchemeItem | null = null;
+    const updated = schemeItemsRef.current.map((s) => {
+      if (s.id !== itemId || s.isClosed) return s;
+      const next: SchemeItem = {
+        ...s,
+        payments: [...(s.payments || []), payment].slice(0, 240),
+        updatedAt: nowIso,
+      };
+      target = next;
+      return next;
+    });
+    if (!target) return;
+
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    const saved = target;
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        upsertSchemeItemInCloud(user.uid, saved, knownCloudSchemeIdsRef.current)
+      );
+    }
+  };
+
+  const handleDeleteSchemePayment = (itemId: string, paymentId: string) => {
+    const nowIso = new Date().toISOString();
+    let target: SchemeItem | null = null;
+    const updated = schemeItemsRef.current.map((s) => {
+      if (s.id !== itemId || s.isClosed) return s;
+      const next: SchemeItem = {
+        ...s,
+        payments: (s.payments || []).filter((p) => p.id !== paymentId),
+        updatedAt: nowIso,
+      };
+      target = next;
+      return next;
+    });
+    if (!target) return;
+
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    const saved = target;
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        upsertSchemeItemInCloud(user.uid, saved, knownCloudSchemeIdsRef.current)
+      );
+    }
+  };
+
+  const handleCloseSchemeItem = (
+    itemId: string,
+    finalAmountPaid: number,
+    closedDate: string
+  ) => {
+    const existing = schemeItemsRef.current.find((s) => s.id === itemId);
+    if (!existing || existing.isClosed) return;
+
+    const nowIso = new Date().toISOString();
+    const resolvedDate = closedDate || getTodayDateKey();
+    const saved: SchemeItem = {
+      ...existing,
+      isClosed: true,
+      closedDate: resolvedDate,
+      finalAmountPaid,
+      updatedAt: nowIso,
+    };
+    const updated = schemeItemsRef.current.map((s) =>
+      s.id === itemId ? saved : s
+    );
+
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        knownCloudSchemeIdsRef.current.has(saved.id)
+          ? closeSchemeItemInCloud(user.uid, saved.id, finalAmountPaid, resolvedDate)
+          : upsertSchemeItemInCloud(user.uid, saved, knownCloudSchemeIdsRef.current)
+      );
+    }
+  };
+
+  const handleReopenSchemeItem = (itemId: string) => {
+    const existing = schemeItemsRef.current.find((s) => s.id === itemId);
+    if (!existing || !existing.isClosed) return;
+
+    const nowIso = new Date().toISOString();
+    const saved: SchemeItem = {
+      ...existing,
+      isClosed: false,
+      closedDate: '',
+      finalAmountPaid: 0,
+      updatedAt: nowIso,
+    };
+    const updated = schemeItemsRef.current.map((s) =>
+      s.id === itemId ? saved : s
+    );
+
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        knownCloudSchemeIdsRef.current.has(saved.id)
+          ? reopenSchemeItemInCloud(user.uid, saved.id)
+          : upsertSchemeItemInCloud(user.uid, saved, knownCloudSchemeIdsRef.current)
+      );
+    }
+  };
+
+  const handleSetSchemeReminder = (
+    itemId: string,
+    reminderDate: string,
+    reminderNote: string
+  ) => {
+    const existing = schemeItemsRef.current.find((s) => s.id === itemId);
+    if (!existing || existing.isClosed) return;
+
+    const safeDate = isValidDateKey(reminderDate) ? reminderDate : '';
+    const safeNote = safeDate ? reminderNote.trim().slice(0, 300) : '';
+    const nowIso = new Date().toISOString();
+    const saved: SchemeItem = {
+      ...existing,
+      reminderDate: safeDate,
+      reminderNote: safeNote,
+      updatedAt: nowIso,
+    };
+    const updated = schemeItemsRef.current.map((s) => (s.id === itemId ? saved : s));
+
+    schemeItemsRef.current = updated;
+    setSchemeItems(updated);
+    StorageService.saveSchemeItems(updated);
+
+    if (user?.uid) {
+      void runCloudWrite(() =>
+        knownCloudSchemeIdsRef.current.has(saved.id)
+          ? updateSchemeReminderInCloud(user.uid, saved.id, safeDate, safeNote)
+          : upsertSchemeItemInCloud(user.uid, saved, knownCloudSchemeIdsRef.current)
+      );
+    }
+  };
+
   const handleTogglePin = (customerId: string) => {
     const updated = customers.map((c) =>
       c.id === customerId
@@ -1308,6 +1759,22 @@ function CRMWorkspace() {
       setDailyBalanceEntries(nextDailyBal);
     }
 
+    let nextGirvi = girviItemsRef.current;
+    if (Array.isArray(backup.girviItems)) {
+      StorageService.saveGirviItems(backup.girviItems);
+      nextGirvi = StorageService.getGirviItems();
+      girviItemsRef.current = nextGirvi;
+      setGirviItems(nextGirvi);
+    }
+
+    let nextSchemes = schemeItemsRef.current;
+    if (Array.isArray(backup.schemeItems)) {
+      StorageService.saveSchemeItems(backup.schemeItems);
+      nextSchemes = StorageService.getSchemeItems();
+      schemeItemsRef.current = nextSchemes;
+      setSchemeItems(nextSchemes);
+    }
+
     let nextSettings = settings;
     if (backup.settings && typeof backup.settings === 'object') {
       nextSettings = { ...settings, ...backup.settings };
@@ -1348,6 +1815,8 @@ function CRMWorkspace() {
         await replaceAllLedgerEntriesInCloud(user.uid, nextLedger);
         await replaceAllDueListItemsInCloud(user.uid, nextDue);
         await replaceAllDailyBalanceEntriesInCloud(user.uid, nextDailyBal);
+        await replaceAllGirviItemsInCloud(user.uid, nextGirvi);
+        await replaceAllSchemeItemsInCloud(user.uid, nextSchemes);
         await saveSettingsInCloud(user.uid, nextSettings);
         if (
           backup.dailyQueue &&
@@ -1380,6 +1849,12 @@ function CRMWorkspace() {
     StorageService.saveDueListItems([]);
     setDailyBalanceEntries([]);
     StorageService.saveDailyBalanceEntries([]);
+    girviItemsRef.current = [];
+    setGirviItems([]);
+    StorageService.saveGirviItems([]);
+    schemeItemsRef.current = [];
+    setSchemeItems([]);
+    StorageService.saveSchemeItems([]);
     setSelectedCustomer(null);
 
     if (user?.uid) {
@@ -1388,6 +1863,8 @@ function CRMWorkspace() {
         await replaceAllLedgerEntriesInCloud(user.uid, []);
         await replaceAllDueListItemsInCloud(user.uid, []);
         await replaceAllDailyBalanceEntriesInCloud(user.uid, []);
+        await replaceAllGirviItemsInCloud(user.uid, []);
+        await replaceAllSchemeItemsInCloud(user.uid, []);
       });
     }
   };
@@ -1402,6 +1879,8 @@ function CRMWorkspace() {
         user.uid,
         dailyBalanceEntriesRef.current
       );
+      await replaceAllGirviItemsInCloud(user.uid, girviItemsRef.current);
+      await replaceAllSchemeItemsInCloud(user.uid, schemeItemsRef.current);
       await saveSettingsInCloud(user.uid, settingsRef.current);
       await saveDailyQueueInCloud(user.uid, {
         date: todayKey,
@@ -1496,7 +1975,7 @@ function CRMWorkspace() {
         touchSwipeRef.current = null;
         setDragOffsetX(0);
       }}
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-x-clip"
+      className="min-h-screen bg-[#FCEEF2] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-x-clip"
     >
       <main className="w-full max-w-3xl mx-auto flex-1 px-3 sm:px-5 pb-6 space-y-3">
 
@@ -1551,6 +2030,20 @@ function CRMWorkspace() {
                   setFormDefaultSecondaryList(false);
                   setIsFormModalOpen(true);
                 }}
+                girviItems={girviItems}
+                schemeItems={schemeItems}
+                onOpenGirviItem={(itemId) => {
+                  setArchiveSubTab('girvi');
+                  setFocusGirviItemId(itemId);
+                  switchTab('archive');
+                }}
+                onOpenSchemeItem={(itemId) => {
+                  setArchiveSubTab('scheme');
+                  setFocusSchemeItemId(itemId);
+                  switchTab('archive');
+                }}
+                onClearGirviReminder={(itemId) => handleSetGirviReminder(itemId, '', '')}
+                onClearSchemeReminder={(itemId) => handleSetSchemeReminder(itemId, '', '')}
               />
             ) : activeTab === 'calendar' ? (
               <CalendarView
@@ -1585,6 +2078,8 @@ function CRMWorkspace() {
                 ledgerEntries={ledgerEntries}
                 dueListItems={dueListItems}
                 dailyBalanceEntries={dailyBalanceEntries}
+                girviItems={girviItems}
+                schemeItems={schemeItems}
                 dailyQueue={{ date: todayKey, customerIds: dailyQueueIds }}
                 selectedColorFilter={selectedColorFilter}
                 onColorFilterChange={setSelectedColorFilter}
@@ -1648,6 +2143,27 @@ function CRMWorkspace() {
                   setDetailInitialMode('calls');
                   setSelectedCustomer(c);
                 }}
+                todayKey={todayKey}
+                girviItems={girviItems}
+                focusGirviItemId={focusGirviItemId}
+                onClearFocusGirviItem={() => setFocusGirviItemId(null)}
+                onSaveGirviItem={handleSaveGirviItem}
+                onDeleteGirviItem={handleDeleteGirviItem}
+                onAddGirviInterest={handleAddGirviInterest}
+                onDeleteGirviInterest={handleDeleteGirviInterest}
+                onCloseGirviItem={handleCloseGirviItem}
+                onReopenGirviItem={handleReopenGirviItem}
+                onSetGirviReminder={handleSetGirviReminder}
+                schemeItems={schemeItems}
+                focusSchemeItemId={focusSchemeItemId}
+                onClearFocusSchemeItem={() => setFocusSchemeItemId(null)}
+                onSaveSchemeItem={handleSaveSchemeItem}
+                onDeleteSchemeItem={handleDeleteSchemeItem}
+                onAddSchemePayment={handleAddSchemePayment}
+                onDeleteSchemePayment={handleDeleteSchemePayment}
+                onCloseSchemeItem={handleCloseSchemeItem}
+                onReopenSchemeItem={handleReopenSchemeItem}
+                onSetSchemeReminder={handleSetSchemeReminder}
               />
             )}
           </motion.div>
@@ -1707,7 +2223,7 @@ function CRMWorkspace() {
         >
           <div
             className={`max-w-3xl mx-auto space-y-2 ${
-              (activeTab !== 'archive' || archiveSubTab === 'secondary') &&
+              activeTab !== 'archive' &&
               activeTab !== 'settings' &&
               activeTab !== 'dashboard' &&
               activeTab !== 'ledger' &&
@@ -1794,7 +2310,7 @@ function CRMWorkspace() {
       )}
 
       {/* ColorNote-style Customer Create Button at Bottom-Right (above BottomNav) */}
-      {(activeTab !== 'archive' || archiveSubTab === 'secondary') &&
+      {activeTab !== 'archive' &&
         activeTab !== 'settings' &&
         activeTab !== 'dashboard' && (
           <button
@@ -1802,9 +2318,7 @@ function CRMWorkspace() {
             onClick={() => {
               setEditingCustomer(null);
               setDefaultReminderAt(null);
-              setFormDefaultSecondaryList(
-                activeTab === 'archive' && archiveSubTab === 'secondary'
-              );
+              setFormDefaultSecondaryList(false);
               setIsFormModalOpen(true);
             }}
             aria-label={t.addNew}
@@ -1821,7 +2335,7 @@ function CRMWorkspace() {
         activeTab={activeTab}
         onChangeTab={switchTab}
         activeCount={activeCount}
-        todayTotalCount={todayCallCustomers.length}
+        todayTotalCount={todayCallCustomers.length + duePaymentReminderCount}
         dailyCallGoal={settings.dailyCallGoal}
         todayRangeText={
           todayBatchInfo

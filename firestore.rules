@@ -35,7 +35,7 @@ service cloud.firestore {
       return color is string &&
         color.size() >= 1 &&
         color.size() <= 16 &&
-        color in ['yellow', 'green', 'blue', 'rose', 'purple', 'orange', 'cyan', 'amber'];
+        color in ['white', 'yellow', 'green', 'blue', 'rose', 'purple', 'orange', 'cyan', 'amber'];
     }
 
     function isValidCategory(category) {
@@ -389,6 +389,182 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidGirviItem(data, userId, itemId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'serialNumber',
+          'name',
+          'address',
+          'amount',
+          'takenDate',
+          'dueDayOfMonth',
+          'interestPayments',
+          'isClosed',
+          'closedDate',
+          'closedAmountPaid',
+          'notes',
+          'clientCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'serialNumber',
+          'name',
+          'mobile',
+          'address',
+          'amount',
+          'interestRate',
+          'takenDate',
+          'dueDayOfMonth',
+          'interestPayments',
+          'isClosed',
+          'closedDate',
+          'closedAmountPaid',
+          'notes',
+          'reminderDate',
+          'reminderNote',
+          'clientCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == itemId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.serialNumber is string &&
+        data.serialNumber.size() >= 1 &&
+        data.serialNumber.size() <= 64 &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 120 &&
+        (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 32)) &&
+        data.address is string &&
+        data.address.size() <= 300 &&
+        (data.amount is int || data.amount is float) &&
+        data.amount > 0 &&
+        data.amount <= 1000000000 &&
+        (!('interestRate' in data) || ((data.interestRate is int || data.interestRate is float) && data.interestRate >= 0 && data.interestRate <= 100)) &&
+        data.takenDate is string &&
+        data.takenDate.size() == 10 &&
+        data.takenDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.dueDayOfMonth is int &&
+        data.dueDayOfMonth >= 1 &&
+        data.dueDayOfMonth <= 31 &&
+        data.interestPayments is list &&
+        data.interestPayments.size() <= 240 &&
+        (data.interestPayments.size() == 0 || data.interestPayments[0] is map) &&
+        data.isClosed is bool &&
+        data.closedDate is string &&
+        (
+          (data.isClosed == false && data.closedDate == '') ||
+          (data.isClosed == true && data.closedDate.size() == 10 && data.closedDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        ) &&
+        (data.closedAmountPaid is int || data.closedAmountPaid is float) &&
+        data.closedAmountPaid >= 0 &&
+        data.closedAmountPaid <= 1000000000 &&
+        (data.isClosed == true || data.closedAmountPaid == 0) &&
+        data.notes is string &&
+        data.notes.size() <= 500 &&
+        (!('reminderDate' in data) || (data.reminderDate is string && (data.reminderDate == '' || (data.reminderDate.size() == 10 && data.reminderDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
+        (!('reminderNote' in data) || (data.reminderNote is string && data.reminderNote.size() <= 300)) &&
+        data.clientCreatedAt is string &&
+        data.clientCreatedAt.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSchemeItem(data, userId, itemId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'schemeId',
+          'customerId',
+          'customerName',
+          'address',
+          'monthlyInstallment',
+          'totalMonths',
+          'startDate',
+          'payments',
+          'isClosed',
+          'closedDate',
+          'finalAmountPaid',
+          'notes',
+          'clientCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'schemeId',
+          'customerId',
+          'customerName',
+          'mobile',
+          'address',
+          'monthlyInstallment',
+          'totalMonths',
+          'startDate',
+          'payments',
+          'isClosed',
+          'closedDate',
+          'finalAmountPaid',
+          'notes',
+          'reminderDate',
+          'reminderNote',
+          'clientCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == itemId &&
+        isValidId(data.id) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.schemeId is string &&
+        data.schemeId.size() >= 1 &&
+        data.schemeId.size() <= 64 &&
+        data.customerId is string &&
+        data.customerId.size() <= 64 &&
+        data.customerName is string &&
+        data.customerName.size() >= 1 &&
+        data.customerName.size() <= 120 &&
+        (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 32)) &&
+        data.address is string &&
+        data.address.size() <= 300 &&
+        (data.monthlyInstallment is int || data.monthlyInstallment is float) &&
+        data.monthlyInstallment >= 0 &&
+        data.monthlyInstallment <= 1000000000 &&
+        data.totalMonths is int &&
+        data.totalMonths >= 1 &&
+        data.totalMonths <= 120 &&
+        data.startDate is string &&
+        data.startDate.size() == 10 &&
+        data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.payments is list &&
+        data.payments.size() <= 240 &&
+        (data.payments.size() == 0 || data.payments[0] is map) &&
+        data.isClosed is bool &&
+        data.closedDate is string &&
+        (
+          (data.isClosed == false && data.closedDate == '') ||
+          (data.isClosed == true && data.closedDate.size() == 10 && data.closedDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        ) &&
+        (data.finalAmountPaid is int || data.finalAmountPaid is float) &&
+        data.finalAmountPaid >= 0 &&
+        data.finalAmountPaid <= 1000000000 &&
+        (data.isClosed == true || data.finalAmountPaid == 0) &&
+        data.notes is string &&
+        data.notes.size() <= 500 &&
+        (!('reminderDate' in data) || (data.reminderDate is string && (data.reminderDate == '' || (data.reminderDate.size() == 10 && data.reminderDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
+        (!('reminderNote' in data) || (data.reminderNote is string && data.reminderNote.size() <= 300)) &&
+        data.clientCreatedAt is string &&
+        data.clientCreatedAt.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. User-Scoped Private Collections
     match /users/{userId} {
       // Customer Records (PII Protected)
@@ -687,6 +863,200 @@ service cloud.firestore {
           isOwner(userId) &&
           isValidId(userId) &&
           isValidId(entryId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      // Girvi List Items (PII Protected, Private to Verified Owner)
+      match /girviItems/{itemId} {
+        allow get: if isValidId(userId) &&
+          isValidId(itemId) &&
+          isOwner(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidGirviItem(incoming(), userId, itemId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidGirviItem(incoming(), userId, itemId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientCreatedAt == existing().clientCreatedAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Edit active Girvi details
+            (existing().isClosed == false &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'serialNumber',
+                'name',
+                'mobile',
+                'address',
+                'amount',
+                'interestRate',
+                'takenDate',
+                'dueDayOfMonth',
+                'notes',
+                'reminderDate',
+                'reminderNote',
+                'interestPayments',
+                'updatedAt'
+              ])) ||
+            // Action: Set or clear payment reminder on active Girvi
+            (existing().isClosed == false &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'reminderDate',
+                'reminderNote',
+                'updatedAt'
+              ])) ||
+            // Action: Record or remove interest payment on active Girvi
+            (existing().isClosed == false &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'interestPayments',
+                'updatedAt'
+              ])) ||
+            // Action: Close active Girvi once principal is paid back
+            (existing().isClosed == false &&
+              incoming().isClosed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isClosed',
+                'closedDate',
+                'closedAmountPaid',
+                'updatedAt'
+              ])) ||
+            // Action: Reopen a closed Girvi (correction by owner)
+            (existing().isClosed == true &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isClosed',
+                'closedDate',
+                'closedAmountPaid',
+                'updatedAt'
+              ])) ||
+            // Action: No-op timestamp refresh during manual sync/restore of closed Girvi
+            (existing().isClosed == true &&
+              incoming().isClosed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'updatedAt'
+              ]))
+          );
+
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      // Scheme List Items (PII Protected, Private to Verified Owner)
+      match /schemeItems/{itemId} {
+        allow get: if isValidId(userId) &&
+          isValidId(itemId) &&
+          isOwner(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidSchemeItem(incoming(), userId, itemId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidSchemeItem(incoming(), userId, itemId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientCreatedAt == existing().clientCreatedAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Edit active Scheme details
+            (existing().isClosed == false &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'schemeId',
+                'customerId',
+                'customerName',
+                'mobile',
+                'address',
+                'monthlyInstallment',
+                'totalMonths',
+                'startDate',
+                'notes',
+                'reminderDate',
+                'reminderNote',
+                'payments',
+                'updatedAt'
+              ])) ||
+            // Action: Set or clear payment reminder on active Scheme
+            (existing().isClosed == false &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'reminderDate',
+                'reminderNote',
+                'updatedAt'
+              ])) ||
+            // Action: Record or remove monthly payment on active Scheme
+            (existing().isClosed == false &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'payments',
+                'updatedAt'
+              ])) ||
+            // Action: Close active Scheme with final amount paid
+            (existing().isClosed == false &&
+              incoming().isClosed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isClosed',
+                'closedDate',
+                'finalAmountPaid',
+                'updatedAt'
+              ])) ||
+            // Action: Reopen a closed Scheme (correction by owner)
+            (existing().isClosed == true &&
+              incoming().isClosed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isClosed',
+                'closedDate',
+                'finalAmountPaid',
+                'updatedAt'
+              ])) ||
+            // Action: No-op timestamp refresh during manual sync/restore of closed Scheme
+            (existing().isClosed == true &&
+              incoming().isClosed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'updatedAt'
+              ]))
+          );
+
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
           existing().ownerId == request.auth.uid;
       }
     }

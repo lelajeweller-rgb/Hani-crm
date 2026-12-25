@@ -360,7 +360,7 @@ export async function exportDueListToExcel(
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
   const mimeType =
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  const blob = new Blob([buffer], { type: mimeType });
+  const blob = new Blob([new Uint8Array(buffer)], { type: mimeType });
   return downloadFileBlob(blob, `due_interest_list_${asOfDateKey}.xlsx`, mimeType);
 }
 

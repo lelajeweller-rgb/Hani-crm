@@ -1,10 +1,11 @@
 import { ColorNoteColor, CustomerCategory, Language } from '../types';
 
 export const ALL_COLORS: ColorNoteColor[] = [
+  'white',
+  'rose',
   'yellow',
   'green',
   'blue',
-  'rose',
   'purple',
   'orange',
   'cyan',
@@ -15,10 +16,11 @@ export const COLOR_NAME_MAP: Record<
   ColorNoteColor,
   { en: string; te: string; dotClass: string }
 > = {
+  white: { en: 'White', te: 'తెలుపు', dotClass: 'bg-white border-slate-400' },
   yellow: { en: 'Yellow', te: 'పసుపు', dotClass: 'bg-amber-300 border-amber-400' },
   green: { en: 'Green', te: 'పచ్చ', dotClass: 'bg-emerald-400 border-emerald-500' },
   blue: { en: 'Blue', te: 'నీలం', dotClass: 'bg-sky-400 border-sky-500' },
-  rose: { en: 'Rose', te: 'గులాబీ', dotClass: 'bg-rose-400 border-rose-500' },
+  rose: { en: 'Pink', te: 'గులాబీ', dotClass: 'bg-rose-400 border-rose-500' },
   purple: { en: 'Purple', te: 'ఊదా', dotClass: 'bg-purple-400 border-purple-500' },
   orange: { en: 'Orange', te: 'నారింజ', dotClass: 'bg-orange-400 border-orange-500' },
   cyan: { en: 'Cyan', te: 'సయాన్', dotClass: 'bg-cyan-400 border-cyan-500' },

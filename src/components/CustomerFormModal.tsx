@@ -27,6 +27,13 @@ const NOTEPAD_THEMES: Record<
     border: string;
   }
 > = {
+  white: {
+    headerBg: 'bg-[#E5E7EB]',
+    bodyBg: 'bg-[#FAFAFA]',
+    footerBg: 'bg-[#F1F5F9]',
+    swatchBg: 'bg-[#FFFFFF] border border-slate-400',
+    border: 'border-[#D1D5DB]',
+  },
   yellow: {
     headerBg: 'bg-[#FAD928]',
     bodyBg: 'bg-[#FEF6B5]',
@@ -85,16 +92,7 @@ const NOTEPAD_THEMES: Record<
   },
 };
 
-const SWATCH_ORDER: ColorNoteColor[] = [
-  'yellow',
-  'orange',
-  'green',
-  'blue',
-  'purple',
-  'rose',
-  'amber',
-  'cyan',
-];
+const SWATCH_ORDER: ColorNoteColor[] = ['white', 'rose', 'yellow', 'green'];
 
 function getRecordSignature(data: Partial<Customer>): string {
   return JSON.stringify({
@@ -561,24 +559,31 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             </div>
           )}
 
-          {/* 8 Color Swatches */}
-          <div className="flex items-center justify-between gap-1.5 px-1">
+          {/* 4 Color Swatches: White, Pink, Yellow, Green */}
+          <div className="flex items-center justify-center gap-6 px-1">
             {SWATCH_ORDER.map((swatchColor) => {
               const isSelected = activeColor === swatchColor;
               const swatchStyle = NOTEPAD_THEMES[swatchColor];
+              const isWhite = swatchColor === 'white';
               return (
                 <button
                   key={swatchColor}
                   type="button"
                   onClick={() => setFormData({ ...formData, color: swatchColor })}
-                  aria-label={swatchColor}
-                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full ${swatchStyle.swatchBg} flex items-center justify-center transition-transform active:scale-90 ${
+                  aria-label={swatchColor === 'rose' ? 'pink' : swatchColor}
+                  className={`w-9 h-9 rounded-full ${swatchStyle.swatchBg} flex items-center justify-center transition-transform active:scale-90 ${
                     isSelected
                       ? 'ring-2 ring-slate-950 ring-offset-2 ring-offset-white/80 scale-105 shadow-xs'
-                      : 'opacity-90 hover:opacity-100 hover:scale-105'
+                      : 'opacity-95 hover:opacity-100 hover:scale-105'
                   }`}
                 >
-                  {isSelected && <Check className="w-4 h-4 text-white stroke-[3]" />}
+                  {isSelected && (
+                    <Check
+                      className={`w-4.5 h-4.5 stroke-[3] ${
+                        isWhite ? 'text-slate-950' : 'text-white'
+                      }`}
+                    />
+                  )}
                 </button>
               );
             })}

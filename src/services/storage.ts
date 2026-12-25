@@ -3,7 +3,11 @@ import {
   DailyBalanceEntry,
   DailyCallQueue,
   DueListItem,
+  GirviInterestPayment,
+  GirviItem,
   LedgerEntry,
+  SchemeItem,
+  SchemePayment,
   ShopSettings,
 } from '../types';
 import { normalizeCustomerCategory } from '../utils/customerCategories';
@@ -16,6 +20,8 @@ const STORAGE_KEYS = {
   LEDGER: 'hani_crm_ledger_v1',
   DUE_LIST: 'hani_crm_duelist_v1',
   DAILY_BALANCE: 'hani_crm_daily_balance_v1',
+  GIRVI_LIST: 'hani_crm_girvi_list_v1',
+  SCHEME_LIST: 'hani_crm_scheme_list_v1',
 };
 
 export const ID_BATCH_SIZE = 30;
@@ -836,5 +842,279 @@ export class StorageService {
 
   static getNextDailyBalanceId(entries: DailyBalanceEntry[]): string {
     return `dbal_${Date.now()}_${entries.length + 1}`;
+  }
+
+  static getGirviItems(): GirviItem[] {
+    try {
+      const data = localStorage.getItem(STORAGE_KEYS.GIRVI_LIST);
+      if (!data) return [];
+      const parsed = JSON.parse(data);
+      if (!Array.isArray(parsed)) return [];
+      const todayStr = getTodayDateKey();
+      return parsed
+        .filter((item): item is Partial<GirviItem> => Boolean(item && typeof item === 'object'))
+        .map((item, idx): GirviItem => {
+          const takenDate =
+            typeof item.takenDate === 'string' &&
+            /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.takenDate)
+              ? item.takenDate
+              : todayStr;
+          const fallbackDay = Math.min(
+            31,
+            Math.max(1, parseInt(takenDate.slice(8, 10), 10) || 1)
+          );
+          const rawDueDay = Number(item.dueDayOfMonth);
+          const dueDayOfMonth =
+            Number.isFinite(rawDueDay) && rawDueDay >= 1
+              ? Math.min(31, Math.max(1, Math.round(rawDueDay)))
+              : fallbackDay;
+          const rawAmount = Number(item.amount);
+          const amount =
+            Number.isFinite(rawAmount) && rawAmount > 0
+              ? Math.min(1000000000, Math.round(rawAmount * 100) / 100)
+              : 0;
+          const hasRate =
+            typeof item.interestRate === 'number' ||
+            (typeof item.interestRate === 'string' && String(item.interestRate).trim() !== '');
+          const rawRate = hasRate ? Number(item.interestRate) : NaN;
+          const interestRate =
+            Number.isFinite(rawRate) && rawRate >= 0
+              ? Math.min(100, Math.round(rawRate * 100) / 100)
+              : 2;
+          const isClosed = Boolean(item.isClosed);
+          const closedDate =
+            isClosed &&
+            typeof item.closedDate === 'string' &&
+            /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.closedDate)
+              ? item.closedDate
+              : isClosed
+              ? todayStr
+              : '';
+          const rawClosedAmt = Number(item.closedAmountPaid);
+          const closedAmountPaid = isClosed
+            ? Number.isFinite(rawClosedAmt) && rawClosedAmt >= 0
+              ? Math.min(1000000000, Math.round(rawClosedAmt * 100) / 100)
+              : amount
+            : 0;
+          const rawPayments: unknown[] = Array.isArray(item.interestPayments)
+            ? item.interestPayments
+            : [];
+          const interestPayments: GirviInterestPayment[] = rawPayments
+            .filter(
+              (p): p is Partial<GirviInterestPayment> => Boolean(p && typeof p === 'object')
+            )
+            .map((p, pIdx) => ({
+              id: String(p.id || `int_${Date.now()}_${pIdx}`).slice(0, 64),
+              amount:
+                Number.isFinite(Number(p.amount)) && Number(p.amount) > 0
+                  ? Math.min(1000000000, Math.round(Number(p.amount) * 100) / 100)
+                  : 0,
+              paidDate:
+                typeof p.paidDate === 'string' &&
+                /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(p.paidDate)
+                  ? p.paidDate
+                  : todayStr,
+              note: typeof p.note === 'string' ? p.note.slice(0, 200) : '',
+              createdAt:
+                typeof p.createdAt === 'string'
+                  ? p.createdAt.slice(0, 64)
+                  : new Date().toISOString(),
+            }))
+            .filter((p) => p.amount > 0)
+            .slice(0, 240);
+
+          return {
+            id: String(item.id || `girvi_${Date.now()}_${idx}`),
+            serialNumber: String(item.serialNumber || '').trim().slice(0, 64) || String(idx + 1),
+            name: String(item.name || '').trim().slice(0, 120),
+            mobile: typeof item.mobile === 'string' ? item.mobile.trim().slice(0, 32) : '',
+            address: String(item.address || '').trim().slice(0, 300),
+            amount,
+            interestRate,
+            takenDate,
+            dueDayOfMonth,
+            interestPayments,
+            isClosed,
+            closedDate,
+            closedAmountPaid,
+            notes: typeof item.notes === 'string' ? item.notes.slice(0, 500) : '',
+            reminderDate:
+              typeof item.reminderDate === 'string' &&
+              /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.reminderDate)
+                ? item.reminderDate
+                : '',
+            reminderNote:
+              typeof item.reminderNote === 'string' ? item.reminderNote.slice(0, 300) : '',
+            createdAt:
+              typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+            updatedAt:
+              typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+          };
+        })
+        .filter((item) => item.name.length > 0 && item.amount > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  static saveGirviItems(items: GirviItem[]): void {
+    try {
+      localStorage.setItem(STORAGE_KEYS.GIRVI_LIST, JSON.stringify(items));
+      this.notifySave();
+    } catch (e) {
+      console.error('Failed to save girvi items', e);
+    }
+  }
+
+  static getNextGirviId(items: GirviItem[]): string {
+    return `girvi_${Date.now()}_${items.length + 1}`;
+  }
+
+  static getNextGirviSerialNumber(items: GirviItem[]): string {
+    let maxNum = 0;
+    for (const item of items) {
+      const match = String(item.serialNumber || '').trim().match(/^\d+$/);
+      if (match) {
+        const n = parseInt(match[0], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return String(maxNum + 1);
+  }
+
+  static getSchemeItems(): SchemeItem[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SCHEME_LIST);
+      if (!raw) return [];
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const todayStr = getTodayDateKey();
+      return parsed
+        .filter((item): item is Partial<SchemeItem> => Boolean(item && typeof item === 'object'))
+        .map((item, idx): SchemeItem => {
+          const startDate =
+            typeof item.startDate === 'string' &&
+            /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.startDate)
+              ? item.startDate
+              : todayStr;
+          const rawMonths = Number(item.totalMonths);
+          const totalMonths =
+            Number.isFinite(rawMonths) && rawMonths >= 1
+              ? Math.min(120, Math.max(1, Math.round(rawMonths)))
+              : 11;
+          const rawMonthly = Number(item.monthlyInstallment);
+          const monthlyInstallment =
+            Number.isFinite(rawMonthly) && rawMonthly >= 0
+              ? Math.min(1000000000, Math.round(rawMonthly * 100) / 100)
+              : 0;
+          const rawPayments: unknown[] = Array.isArray(item.payments) ? item.payments : [];
+          const payments: SchemePayment[] = rawPayments
+            .filter((p): p is Partial<SchemePayment> => Boolean(p && typeof p === 'object'))
+            .map((p, pIdx) => {
+              const rawMonthNum = Number(p.monthNumber);
+              const monthNumber =
+                Number.isFinite(rawMonthNum) && rawMonthNum >= 1
+                  ? Math.min(240, Math.max(1, Math.round(rawMonthNum)))
+                  : Math.min(totalMonths, pIdx + 1);
+              return {
+                id: String(p.id || `spay_${Date.now()}_${pIdx}`).slice(0, 64),
+                monthNumber,
+                amount:
+                  Number.isFinite(Number(p.amount)) && Number(p.amount) > 0
+                    ? Math.min(1000000000, Math.round(Number(p.amount) * 100) / 100)
+                    : 0,
+                paidDate:
+                  typeof p.paidDate === 'string' &&
+                  /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(p.paidDate)
+                    ? p.paidDate
+                    : todayStr,
+                note: typeof p.note === 'string' ? p.note.slice(0, 200) : '',
+                createdAt:
+                  typeof p.createdAt === 'string'
+                    ? p.createdAt.slice(0, 64)
+                    : new Date().toISOString(),
+              };
+            })
+            .filter((p) => p.amount > 0)
+            .slice(0, 240);
+
+          const isClosed = Boolean(item.isClosed);
+          const closedDate =
+            isClosed &&
+            typeof item.closedDate === 'string' &&
+            /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.closedDate)
+              ? item.closedDate
+              : isClosed
+              ? todayStr
+              : '';
+          const totalPaidSum =
+            Math.round(payments.reduce((sum, p) => sum + p.amount, 0) * 100) / 100;
+          const rawFinal = Number(item.finalAmountPaid);
+          const finalAmountPaid = isClosed
+            ? Number.isFinite(rawFinal) && rawFinal >= 0
+              ? Math.min(1000000000, Math.round(rawFinal * 100) / 100)
+              : totalPaidSum
+            : 0;
+
+          return {
+            id: String(item.id || `scheme_${Date.now()}_${idx}`),
+            schemeId: String(item.schemeId || '').trim().slice(0, 64) || `S-${idx + 1}`,
+            customerId: String(item.customerId || '').trim().slice(0, 64),
+            customerName: String(item.customerName || '').trim().slice(0, 120),
+            mobile: typeof item.mobile === 'string' ? item.mobile.trim().slice(0, 32) : '',
+            address: String(item.address || '').trim().slice(0, 300),
+            monthlyInstallment,
+            totalMonths,
+            startDate,
+            payments,
+            isClosed,
+            closedDate,
+            finalAmountPaid,
+            notes: typeof item.notes === 'string' ? item.notes.slice(0, 500) : '',
+            reminderDate:
+              typeof item.reminderDate === 'string' &&
+              /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.reminderDate)
+                ? item.reminderDate
+                : '',
+            reminderNote:
+              typeof item.reminderNote === 'string' ? item.reminderNote.slice(0, 300) : '',
+            createdAt:
+              typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+            updatedAt:
+              typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+          };
+        })
+        .filter((item) => item.customerName.length > 0 && item.schemeId.length > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  static saveSchemeItems(items: SchemeItem[]): void {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SCHEME_LIST, JSON.stringify(items));
+      this.notifySave();
+    } catch (e) {
+      console.error('Failed to save scheme items', e);
+    }
+  }
+
+  static getNextSchemeId(items: SchemeItem[]): string {
+    return `scheme_${Date.now()}_${items.length + 1}`;
+  }
+
+  static getNextSchemeCode(items: SchemeItem[]): string {
+    let maxNum = 0;
+    for (const item of items) {
+      const cleaned = String(item.schemeId || '')
+        .trim()
+        .replace(/^s[\s\-_:]*/i, '');
+      const match = cleaned.match(/^\d+$/);
+      if (match) {
+        const n = parseInt(match[0], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return `S-${maxNum + 1}`;
   }
 }
